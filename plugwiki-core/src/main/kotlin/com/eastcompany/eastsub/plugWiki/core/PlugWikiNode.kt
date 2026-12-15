@@ -87,4 +87,16 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     override fun deleteFile(path: String): Boolean = current.deleteFile(path)
     override fun listFiles(): List<String> = current.listFiles()
     override fun fileUrl(path: String): String = current.fileUrl(path)
+
+    companion object {
+        /**
+         * プラグインを止めるとき（onDisable）に呼ぶ。Web サーバーが使っていたコルーチンのスレッドを止める。
+         * 止めないと、/reload のたびに古いプラグインがスレッドごとメモリに残り、いずれメモリが足りなくなる。
+         * 止めた後は Web サーバーを起動できないので、/plugwiki reload（同じプラグインのまま再起動）では呼ばない。
+         */
+        @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+        fun releaseThreads() {
+            kotlinx.coroutines.Dispatchers.shutdown()
+        }
+    }
 }

@@ -30,6 +30,8 @@ class PlugWikiPaper : JavaPlugin() {
     override fun onDisable() {
         server.servicesManager.unregisterAll(this)
         if (::wiki.isInitialized) withPluginClassLoader { wiki.stop() }
+        // /reload で古い PlugWiki がメモリに残らないよう、裏のスレッドも止める
+        PlugWikiNode.releaseThreads()
     }
 
     /** config.yml を読み直して Web サーバーを再起動する（重いので非同期で） */
@@ -81,16 +83,19 @@ class PlugWikiPaper : JavaPlugin() {
         )
     }
 
-    // Ktor が内部でクラスを探すときにプラグインのクラスローダーを使わせる
-    private inline fun <T> withPluginClassLoader(block: () -> T): T {
-        val thread = Thread.currentThread()
-        val previous = thread.contextClassLoader
-        thread.contextClassLoader = classLoader
-        try {
-            return block()
-        } finally {
-            thread.contextClassLoader = previous
-        }
+    /**
+     * Web サーバーの起動・停止は、使い捨てのスレッドで行う（Ktor が内部でクラスを探すときは、プラグインのクラスローダーを使わせる）。
+     * Ktor（コルーチン）は動かしたスレッドに自分のデータを残すので、サーバーのメインスレッドで動かすと、
+     * /reload のたびに古い PlugWiki がメモリに残ってしまう。スレッドごと捨てれば残らない。
+     */
+    private fun <T> withPluginClassLoader(block: () -> T): T {
+        var result: Result<T>? = null
+        val t = Thread({ result = runCatching(block) }, "PlugWiki-lifecycle")
+        t.contextClassLoader = classLoader
+        t.isDaemon = true
+        t.start()
+        t.join()
+        return result!!.getOrThrow()
     }
 
     private fun generateApiKey(): String {
