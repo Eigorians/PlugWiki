@@ -1,0 +1,32 @@
+# PlugWiki 設定
+
+# Web サーバー
+host: 0.0.0.0
+port: 8080
+
+# サイトのタイトル（ヘッダーに表示）
+title: PlugWiki
+
+# 外部から見た URL（例: https://wiki.example.com）。ゲーム内に表示するリンクや API の返す URL に使う
+# 空なら http://localhost:<port>
+public-url: ""
+
+# HTTP API の書き込み用キー（Authorization: Bearer <キー>）
+# 空なら初回起動時に自動で作成される。他人に教えないこと
+api-key: ""
+
+# ページの保存先（プラグインフォルダからの相対パス）
+pages-dir: pages
+
+# Markdown の中に書いた HTML をそのまま出すか（信頼できる人しか書かないなら true でもよい）
+allow-html: false
+
+# 右メニューの「最近更新されたページ」の件数
+recent-count: 10
+
+# atwiki の記事メニューを定期的に取り込んで _menu.md に書き込む（空なら取り込まない）
+# メニュー用のページ（例: https://w.atwiki.jp/xxx/pages/2.html）か、メニューが表示されている普通のページの URL
+# 有効にすると _menu.md は取り込んだ内容で上書きされる
+atwiki-menu-url: ""
+# 取り込む間隔（分）
+atwiki-menu-interval-minutes: 5

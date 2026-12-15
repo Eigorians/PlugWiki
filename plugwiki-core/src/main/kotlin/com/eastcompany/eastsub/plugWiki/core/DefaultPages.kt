@@ -1,0 +1,30 @@
+package com.eastcompany.eastsub.plugWiki.core
+
+/** 初回起動時に作るページ。リソース名は ASCII、保存先は日本語ページ名にする。 */
+internal object DefaultPages {
+
+    private val PAGES = listOf(
+        "index" to PagePaths.INDEX,
+        "menu" to PagePaths.MENU,
+        "syntax" to "記法ガイド",
+        "shop-sample" to "サンプル/ショップ",
+    )
+
+    /** `_menu` が無いときに使うメニュー */
+    const val FALLBACK_MENU = "### メニュー\n\n- [[トップページ>index]]\n- [ページ一覧](/list)\n"
+
+    fun install(store: PageStore) {
+        for ((resource, path) in PAGES) {
+            if (store.find(path) != null) continue
+            val text = DefaultPages::class.java.getResourceAsStream("/plugwiki/defaults/$resource.md")
+                ?.use { it.readBytes().toString(Charsets.UTF_8) }
+                ?: continue
+            store.write(path, text)
+        }
+    }
+
+    fun css(): String =
+        DefaultPages::class.java.getResourceAsStream("/plugwiki/static/wiki.css")
+            ?.use { it.readBytes().toString(Charsets.UTF_8) }
+            .orEmpty()
+}

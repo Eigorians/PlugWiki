@@ -1,0 +1,11 @@
+name: PlugWiki
+version: '${version}'
+main: com.eastcompany.eastsub.plugWiki.paper.PlugWikiPaper
+api-version: '26.3'
+load: POSTWORLD
+description: プラグインから API でページを作れる atwiki 風 Wiki
+
+permissions:
+  plugwiki.admin:
+    description: /plugwiki reload などの管理コマンド
+    default: op

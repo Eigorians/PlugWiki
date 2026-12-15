@@ -1,0 +1,40 @@
+package com.eastcompany.eastsub.plugWiki.standalone
+
+import com.eastcompany.eastsub.plugWiki.core.PlugWikiCore
+import com.eastcompany.eastsub.plugWiki.core.WikiConfig
+import org.slf4j.LoggerFactory
+import java.nio.file.Path
+import java.security.SecureRandom
+import java.util.Base64
+
+/**
+ * マイクラサーバーなしで PlugWiki を起動する（見た目の確認や独自サーバーへの移行用）。
+ * 環境変数: PLUGWIKI_PORT, PLUGWIKI_DIR, PLUGWIKI_API_KEY, PLUGWIKI_TITLE, PLUGWIKI_PUBLIC_URL,
+ *          PLUGWIKI_ATWIKI_MENU_URL, PLUGWIKI_ATWIKI_MENU_INTERVAL
+ */
+fun main() {
+    val log = LoggerFactory.getLogger("PlugWiki")
+    val env = System.getenv()
+
+    val apiKey = env["PLUGWIKI_API_KEY"]?.takeIf { it.isNotBlank() } ?: run {
+        val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        Base64.getUrlEncoder().withoutPadding().encodeToString(bytes).also {
+            log.info("PLUGWIKI_API_KEY が未設定なので一時的な API キーを作成しました: {}", it)
+        }
+    }
+
+    val config = WikiConfig(
+        pagesDir = Path.of(env["PLUGWIKI_DIR"] ?: "pages"),
+        apiKey = apiKey,
+        port = env["PLUGWIKI_PORT"]?.toIntOrNull() ?: 8080,
+        title = env["PLUGWIKI_TITLE"] ?: "PlugWiki",
+        publicUrl = env["PLUGWIKI_PUBLIC_URL"].orEmpty(),
+        atwikiMenuUrl = env["PLUGWIKI_ATWIKI_MENU_URL"].orEmpty(),
+        atwikiMenuIntervalMinutes = env["PLUGWIKI_ATWIKI_MENU_INTERVAL"]?.toLongOrNull() ?: 5,
+    )
+
+    val wiki = PlugWikiCore(config, log)
+    wiki.start()
+    Runtime.getRuntime().addShutdownHook(Thread { wiki.stop() })
+    Thread.currentThread().join()
+}

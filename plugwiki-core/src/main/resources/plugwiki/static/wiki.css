@@ -1,0 +1,281 @@
+/* PlugWiki - atwiki 風レイアウト（左メニュー + 本文カード） */
+
+:root {
+  --accent: #f90;          /* 見出しの左線・ボタンなどの差し色 */
+  --dark: #404040;         /* 見出し・メニュー見出しの地色 */
+  --bar: #444;             /* ヘッドバー・フッター */
+  --line: #d9d9d9;
+  --bg: #f2f2f2;
+  --text: #333;
+  --muted: #808080;
+  --faint: #a8a8a8;
+  --link: #0066dc;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Segoe UI", "Yu Gothic", YuGothic, "Meiryo", sans-serif;
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+/* 未作成ページへのリンクも atwiki と同じく普通のリンクとして表示する（class="missing" は付くので、目立たせたいときはここに書く） */
+
+/* ---- ヘッドバー（一番上の暗い帯） ---- */
+#headbar { background: var(--bar); color: #fff; }
+#headbar nav {
+  display: flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+#headbar .brand { color: #fff; font-weight: 700; margin-right: 16px; }
+#headbar .headbar-menu { display: flex; list-style: none; margin: 0; padding: 0; }
+#headbar .headbar-menu a {
+  display: flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 8px;
+  color: #fff;
+}
+#headbar .headbar-menu a:hover { background: rgba(255, 255, 255, .1); text-decoration: none; }
+
+/* ---- サイト名ヘッダー ---- */
+#site-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #fff;
+  border-bottom: 1px solid var(--bg);
+  padding: 8px 12px;
+}
+#site-header .site-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 4px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 700;
+  text-decoration: none;
+}
+#site-header .site-name { color: #444; font-size: 14px; font-weight: 700; }
+#site-header .shortcuts { margin-left: auto; font-size: 12px; }
+#site-header .shortcuts a { color: #444; padding: 8px 12px; display: inline-block; }
+#site-header .shortcuts a:hover { background: rgba(0, 0, 0, .06); text-decoration: none; }
+
+/* ---- パンくず ---- */
+#breadcrumb { background: var(--bg); overflow-x: auto; white-space: nowrap; }
+#breadcrumb ul { margin: 0; padding: 0 12px; }
+#breadcrumb li { display: inline-block; font-size: 12px; line-height: 32px; }
+#breadcrumb li:not(:last-child)::after { content: ">"; color: var(--dark); margin: 0 6px; }
+
+/* ---- 2 カラム ---- */
+#page-bg { padding-top: 12px; min-height: 70vh; }
+#container {
+  display: flex;
+  align-items: flex-start;
+  max-width: 1400px;
+  margin: 0 auto;
+}
+#left-column { order: 1; width: 300px; flex-shrink: 0; margin-left: 12px; }
+#main-column { order: 2; flex: 1; min-width: 0; margin: 0 12px; }
+
+.card {
+  background: #fff;
+  box-shadow: 0 0 2px rgba(0, 0, 0, .25), 0 2px 2px rgba(0, 0, 0, .2);
+  margin-bottom: 12px;
+  overflow: hidden;
+}
+
+/* ---- ページ情報 ---- */
+.page-info { border-bottom: 1px solid var(--line); padding: 12px; }
+.page-info .small { color: var(--muted); font-size: 12px; margin: 0 0 8px; }
+.page-info .small:last-child { margin-bottom: 0; }
+.page-info .page-name { font-size: 24px; font-weight: 700; line-height: normal; margin: 0 0 8px; }
+
+/* ---- 本文 ---- */
+#wikibody { padding: 12px 16px 24px; }
+
+.wiki-body h2 {
+  background: var(--dark);
+  border-left: 2px solid var(--accent);
+  color: #fff;
+  font-size: 20px;
+  font-weight: 700;
+  margin: 16px 0 12px;
+  padding: 10px 8px;
+  line-height: 1.4;
+}
+.wiki-body h2 a { color: #fff; text-decoration: underline; }
+.wiki-body h3 {
+  border-bottom: 1px solid var(--line);
+  border-left: 2px solid var(--accent);
+  color: var(--dark);
+  font-size: 20px;
+  font-weight: 700;
+  margin: 16px 0 12px;
+  padding: 8px;
+  line-height: 1.4;
+}
+.wiki-body h4 {
+  border-bottom: 1px dotted var(--line);
+  color: var(--dark);
+  font-size: 16px;
+  margin: 14px 0 8px;
+  padding: 4px 0;
+}
+.wiki-body p { margin: 0 0 1em; }
+
+.wiki-body table { border-collapse: collapse; margin: 8px 0 16px; }
+.wiki-body th, .wiki-body td { border: 1px solid #ccc; padding: 4px 10px; vertical-align: top; }
+.wiki-body th { background: #eee; }
+.wiki-body td.path { color: var(--muted); font-size: 12px; }
+
+.wiki-body pre {
+  background: #f8f8f8;
+  border: 1px solid var(--line);
+  padding: 8px 12px;
+  overflow-x: auto;
+  white-space: pre-wrap;
+}
+.wiki-body code {
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 13px;
+  background: #f5f5f5;
+  padding: 0 4px;
+  border-radius: 3px;
+}
+.wiki-body pre code { background: none; padding: 0; }
+
+.wiki-body blockquote {
+  margin: 8px 0;
+  padding: 4px 12px;
+  border-left: 4px solid var(--line);
+  color: #555;
+}
+.wiki-body hr { border: none; border-top: 1px solid var(--line); margin: 20px 0; }
+.wiki-body .note { color: var(--muted); }
+
+/* 目次（#contents） */
+.wiki-body ul.toc { margin: 0 0 1.5em; padding-left: 1.4em; }
+.wiki-body ul.toc ul { padding-left: 1.4em; }
+
+/* ---- 左カラム ---- */
+.list-title {
+  background: var(--dark);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 24px;
+  padding: 8px 12px;
+}
+
+#menubar, #submenu { padding: 4px 12px 12px; font-size: 14px; }
+#menubar h1, #menubar h2, #menubar h3, #menubar h4,
+#submenu h1, #submenu h2, #submenu h3, #submenu h4 {
+  background: none;
+  color: var(--dark);
+  border-bottom: 1px solid var(--line);
+  border-left: 2px solid var(--accent);
+  font-size: 15px;
+  margin: 12px 0 6px;
+  padding: 4px 8px;
+}
+#menubar ul, #submenu ul { list-style: none; margin: 0 0 4px; padding-left: 4px; }
+#menubar ul ul, #submenu ul ul { padding-left: 1em; }
+#menubar li, #submenu li { margin: 2px 0; }
+#menubar p, #submenu p { margin: 4px 0; }
+
+ul.recent-list { list-style: none; margin: 0; padding: 6px 12px; }
+ul.recent-list a {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 5px 8px 6px 4px;
+  font-size: 14px;
+}
+ul.recent-list a p {
+  display: inline-block;
+  width: 56px;
+  margin: 0 10px 0 0;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.more-button { padding: 0 12px 20px; }
+.more-button a {
+  display: block;
+  background: rgba(0, 0, 0, .03);
+  border: 1px solid rgba(0, 0, 0, .06);
+  border-radius: 44px;
+  color: var(--dark);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 40px;
+  text-align: center;
+}
+.more-button a:hover { background: rgba(0, 0, 0, .01); text-decoration: none; }
+
+/* ---- フッター ---- */
+#footer {
+  background: var(--bar);
+  color: #fff;
+  font-size: 12px;
+  padding: 24px 0;
+  text-align: center;
+  margin-top: 12px;
+}
+#footer ul { margin: 0 0 12px; padding: 0; }
+#footer li { display: inline-block; }
+#footer li:not(:last-child)::after { content: ""; border-left: 1px solid #fff; margin: 0 12px; }
+#footer a { color: #fff; }
+#footer p { margin: 0; }
+
+/* ---- スマホ：メニューは本文の下へ ---- */
+@media (max-width: 900px) {
+  #container { flex-direction: column; align-items: stretch; }
+  #main-column { order: 1; margin: 0 8px; }
+  #left-column { order: 2; width: auto; margin: 0 8px; }
+  #site-header .shortcuts { display: none; }
+}
+
+/* ---- 折りたたみ（#region） ---- */
+details.region { margin: 2px 0 6px; }
+details.region > summary {
+  list-style: none;
+  cursor: pointer;
+  color: var(--muted);
+  user-select: none;
+}
+details.region > summary::-webkit-details-marker { display: none; }
+details.region > summary::before {
+  content: "+";
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  line-height: 16px;
+  margin-right: 6px;
+  border: 1px solid var(--muted);
+  text-align: center;
+  font-size: 13px;
+  color: var(--dark);
+}
+details.region[open] > summary::before { content: "−"; }
+details.region[open] > summary { margin-bottom: 2px; }
+details.region > :not(summary) { margin-left: 24px; }
+
+/* メニュー内の折りたたみは atwiki のように ┣ ┗ で枝を描く */
+#menubar details.region ul, #submenu details.region ul { padding-left: 0; }
+#menubar details.region li::before, #submenu details.region li::before { content: "┣"; color: var(--muted); }
+#menubar details.region li:last-child::before, #submenu details.region li:last-child::before { content: "┗"; }

@@ -1,0 +1,34 @@
+plugins {
+    kotlin("jvm")
+}
+
+val ktorVersion = "3.6.2"
+val commonmarkVersion = "0.33.0"
+
+dependencies {
+    api(project(":plugwiki-api"))
+    // ロガーはプラットフォーム側（Paper / Velocity は同梱済み）から渡す
+    api("org.slf4j:slf4j-api:2.0.17")
+
+    implementation("io.ktor:ktor-server-cio:$ktorVersion")
+    implementation("io.ktor:ktor-server-html-builder:$ktorVersion")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
+
+    implementation("org.jsoup:jsoup:1.24.1")
+    implementation("org.commonmark:commonmark:$commonmarkVersion")
+    implementation("org.commonmark:commonmark-ext-gfm-tables:$commonmarkVersion")
+    implementation("org.commonmark:commonmark-ext-gfm-strikethrough:$commonmarkVersion")
+    implementation("org.commonmark:commonmark-ext-autolink:$commonmarkVersion")
+
+    testImplementation(kotlin("test"))
+    testImplementation("io.ktor:ktor-server-test-host:$ktorVersion")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+kotlin {
+    jvmToolchain(25)
+}
+
+tasks.test {
+    useJUnitPlatform()
+}

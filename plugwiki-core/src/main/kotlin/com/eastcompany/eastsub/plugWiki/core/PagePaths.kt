@@ -1,0 +1,48 @@
+package com.eastcompany.eastsub.plugWiki.core
+
+import java.net.URLDecoder
+import java.net.URLEncoder
+import kotlin.text.Charsets.UTF_8
+
+/** ページ名の検証と URL 変換。 */
+object PagePaths {
+    const val INDEX = "index"
+    const val MENU = "_menu"
+    const val RIGHT_MENU = "_rightmenu"
+
+    private const val MAX_LENGTH = 200
+
+    // Windows でファイル名に使えない文字と制御文字
+    private val FORBIDDEN = Regex("""[\\:*?"<>|\u0000-\u001f\u007f]""")
+
+    /** 正規化したページ名を返す。不正なら null。 */
+    fun normalize(raw: String): String? {
+        val segments = raw.trim().trim('/').split('/')
+        for (s in segments) {
+            if (s.isBlank() || s != s.trim() || s == "." || s == ".." || s.endsWith('.')) return null
+            if (FORBIDDEN.containsMatchIn(s)) return null
+        }
+        val path = segments.joinToString("/")
+        return path.takeIf { it.length <= MAX_LENGTH }
+    }
+
+    fun require(raw: String): String =
+        normalize(raw) ?: throw IllegalArgumentException("不正なページ名です: $raw")
+
+    /** `_` で始まる特別なページか */
+    fun isSpecial(path: String): Boolean = path.substringAfterLast('/').startsWith('_')
+
+    /** ページの URL パス（/pages/...）。トップページは / */
+    fun urlPath(path: String): String =
+        if (path == INDEX) "/" else "/pages/" + path.split('/').joinToString("/") { encode(it) }
+
+    /** urlPath の逆変換。ページへのリンクでなければ null */
+    fun fromUrlPath(url: String): String? {
+        if (url == "/") return INDEX
+        if (!url.startsWith("/pages/")) return null
+        val raw = url.removePrefix("/pages/").substringBefore('#').substringBefore('?')
+        return normalize(raw.split('/').joinToString("/") { URLDecoder.decode(it, UTF_8) })
+    }
+
+    private fun encode(segment: String) = URLEncoder.encode(segment, UTF_8).replace("+", "%20")
+}

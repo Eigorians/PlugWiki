@@ -1,0 +1,290 @@
+package com.eastcompany.eastsub.plugWiki.core
+
+import org.commonmark.ext.autolink.AutolinkExtension
+import org.commonmark.ext.gfm.strikethrough.StrikethroughExtension
+import org.commonmark.ext.gfm.tables.TablesExtension
+import org.commonmark.node.AbstractVisitor
+import org.commonmark.node.BulletList
+import org.commonmark.node.CustomBlock
+import org.commonmark.node.Heading
+import org.commonmark.node.Link
+import org.commonmark.node.ListItem
+import org.commonmark.node.Node
+import org.commonmark.node.Paragraph
+import org.commonmark.node.Text
+import org.commonmark.parser.Parser
+import org.commonmark.parser.PostProcessor
+import org.commonmark.renderer.NodeRenderer
+import org.commonmark.renderer.html.AttributeProvider
+import org.commonmark.renderer.html.HtmlNodeRendererContext
+import org.commonmark.renderer.html.HtmlRenderer
+import org.commonmark.renderer.text.TextContentRenderer
+import java.util.IdentityHashMap
+
+/**
+ * Markdown → HTML。
+ * 追加の記法（atwiki と同じ形）:
+ * - `[[ページ名]]` / `[[表示名>ページ名]]` / `[[表示名>https://...]]`
+ * - `#contents` だけの行 → 見出しの目次
+ * - `#region` / `#region(タイトル)` 〜 `#endregion` → 折りたたみ（クリックで開く）
+ * 存在しないページへのリンクには class="missing" を付ける。
+ */
+class MarkdownRenderer(allowHtml: Boolean, private val pageExists: (String) -> Boolean) {
+
+    private val extensions = listOf(
+        TablesExtension.create(),
+        StrikethroughExtension.create(),
+        AutolinkExtension.create(),
+    )
+
+    // WikiLink はオートリンクより先に処理する（[[名前>https://..]] の URL を先に拾われないように）
+    private val parser = Parser.builder()
+        .postProcessor(WikiLinkPostProcessor)
+        .extensions(extensions)
+        .build()
+
+    private val html = HtmlRenderer.builder()
+        .extensions(extensions)
+        .escapeHtml(!allowHtml)
+        .sanitizeUrls(true)
+        .attributeProviderFactory { WikiAttributes() }
+        .nodeRendererFactory { RegionRenderer(it) }
+        .build()
+
+    data class Rendered(val title: String?, val html: String)
+
+    /** 描画中だけ使う情報（見出しの id と目次） */
+    private class RenderState {
+        val headingIds = IdentityHashMap<Heading, String>()
+        val tocLists = IdentityHashMap<Node, Unit>()
+    }
+
+    private val state = ThreadLocal<RenderState>()
+
+    /** @param takeTitle 先頭の `# 見出し` をタイトルとして取り出し、本文からは除く */
+    fun render(markdown: String, takeTitle: Boolean = true): Rendered {
+        val doc = parser.parse(isolateRegionMarkers(markdown))
+        wrapRegions(doc)
+        var title: String? = null
+        val first = doc.firstChild
+        if (takeTitle && first is Heading && first.level == 1) {
+            title = plainText(first).trim().ifEmpty { null }
+            first.unlink()
+        }
+
+        val st = RenderState()
+        val headings = mutableListOf<Heading>()
+        val tocMarkers = mutableListOf<Paragraph>()
+        doc.accept(object : AbstractVisitor() {
+            override fun visit(heading: Heading) {
+                st.headingIds[heading] = "h${headings.size + 1}"
+                headings += heading
+            }
+
+            override fun visit(paragraph: Paragraph) {
+                val text = paragraph.firstChild
+                if (text is Text && text.next == null && TOC_MARKER.matches(text.literal.trim())) tocMarkers += paragraph
+                else visitChildren(paragraph)
+            }
+        })
+        for (marker in tocMarkers) {
+            val toc = buildToc(headings, st)
+            marker.insertBefore(toc)
+            marker.unlink()
+        }
+
+        state.set(st)
+        try {
+            return Rendered(title, html.render(doc))
+        } finally {
+            state.remove()
+        }
+    }
+
+    /**
+     * `#region` の行を前後の空行で区切り、独立した段落にする
+     * （空行が無いと直前のリストや段落にくっついてしまうため）。コードブロック内はそのまま。
+     */
+    private fun isolateRegionMarkers(markdown: String): String {
+        var inFence = false
+        return markdown.lines().joinToString("\n") { line ->
+            val t = line.trim()
+            if (t.startsWith("```") || t.startsWith("~~~")) inFence = !inFence
+            if (!inFence && (REGION_START.matches(t) || REGION_END.matches(t))) "\n$t\n" else line
+        }
+    }
+
+    /** `#region` 段落から `#endregion` 段落までを [Region] にまとめる（入れ子可） */
+    private fun wrapRegions(parent: Node) {
+        var node = parent.firstChild
+        while (node != null) {
+            val title = regionStart(node)
+            if (title == null) {
+                if (node.firstChild != null) wrapRegions(node)
+                node = node.next
+                continue
+            }
+            val region = Region(title.trim().ifEmpty { "..." })
+            node.insertBefore(region)
+            var cur = node.next
+            node.unlink()
+            var depth = 0
+            while (cur != null) {
+                val next = cur.next
+                if (isRegionEnd(cur)) {
+                    if (depth == 0) {
+                        cur.unlink()
+                        cur = next
+                        break
+                    }
+                    depth--
+                } else if (regionStart(cur) != null) {
+                    depth++
+                }
+                region.appendChild(cur)
+                cur = next
+            }
+            wrapRegions(region)
+            node = cur
+        }
+    }
+
+    private fun markerText(node: Node): String? {
+        if (node !is Paragraph) return null
+        val text = node.firstChild
+        return if (text is Text && text.next == null) text.literal.trim() else null
+    }
+
+    private fun regionStart(node: Node): String? =
+        markerText(node)?.let { REGION_START.matchEntire(it) }?.let { it.groupValues[1] }
+
+    private fun isRegionEnd(node: Node): Boolean = markerText(node)?.let { REGION_END.matches(it) } ?: false
+
+    /** 見出しの階層どおりに入れ子のリストを作る */
+    private fun buildToc(headings: List<Heading>, st: RenderState): BulletList {
+        val root = BulletList().apply { isTight = true }
+        st.tocLists[root] = Unit
+        if (headings.isEmpty()) return root
+        val stack = ArrayDeque<Pair<Int, BulletList>>()
+        stack.addLast(headings.minOf { it.level } to root)
+        var lastItem: ListItem? = null
+        for (h in headings) {
+            while (stack.size > 1 && h.level < stack.last().first) stack.removeLast()
+            if (h.level > stack.last().first && lastItem != null) {
+                val sub = BulletList().apply { isTight = true }
+                lastItem.appendChild(sub)
+                stack.addLast(h.level to sub)
+            }
+            val link = Link("#" + st.headingIds.getValue(h), null).apply { appendChild(Text(plainText(h).trim())) }
+            val item = ListItem().apply { appendChild(Paragraph().apply { appendChild(link) }) }
+            stack.last().second.appendChild(item)
+            lastItem = item
+        }
+        return root
+    }
+
+    private inner class WikiAttributes : AttributeProvider {
+        override fun setAttributes(node: Node, tagName: String, attributes: MutableMap<String, String>) {
+            val st = state.get()
+            when (node) {
+                is Heading -> st?.headingIds?.get(node)?.let { attributes["id"] = it }
+                is BulletList -> if (st?.tocLists?.containsKey(node) == true) attributes["class"] = "toc"
+                is Link -> linkAttributes(node, attributes)
+                else -> {}
+            }
+        }
+
+        private fun linkAttributes(node: Link, attributes: MutableMap<String, String>) {
+            if (node.destination.startsWith("#")) {
+                attributes.remove("rel")
+                return
+            }
+            val page = PagePaths.fromUrlPath(node.destination) ?: return
+            attributes.remove("rel") // 内部リンクに nofollow は不要
+            if (!pageExists(page)) {
+                attributes["class"] = listOfNotNull(attributes["class"], "missing").joinToString(" ")
+                attributes["title"] = "$page（未作成）"
+            }
+        }
+    }
+
+    companion object {
+        private val REGION_START = Regex("""#region(?:\((.*)\))?""")
+        private val REGION_END = Regex("""#endregion(?:\(\))?""")
+        private val TOC_MARKER = Regex("""#contents(\(\))?""")
+        private val TITLE_LINE = Regex("""^#\s+(.+?)\s*#*\s*$""")
+        private val textRenderer = TextContentRenderer.builder().build()
+
+        /** 先頭行の `# 見出し` をタイトルとして返す（全体をパースしない軽量版） */
+        fun extractTitle(markdown: String): String? {
+            val firstLine = markdown.removePrefix("﻿").lineSequence().firstOrNull { it.isNotBlank() } ?: return null
+            return TITLE_LINE.matchEntire(firstLine.trim())?.groupValues?.get(1)
+        }
+
+        private fun plainText(node: Node): String = textRenderer.render(node)
+    }
+}
+
+private object WikiLinkPostProcessor : PostProcessor {
+    private val WIKI_LINK = Regex("""\[\[([^\[\]]+)]]""")
+
+    override fun process(node: Node): Node {
+        node.accept(object : AbstractVisitor() {
+            override fun visit(text: Text) = expand(text)
+        })
+        return node
+    }
+
+    private fun expand(text: Text) {
+        val literal = text.literal
+        val matches = WIKI_LINK.findAll(literal).toList()
+        if (matches.isEmpty()) return
+
+        var last = 0
+        for (m in matches) {
+            if (m.range.first > last) text.insertBefore(Text(literal.substring(last, m.range.first)))
+            text.insertBefore(toLink(m.groupValues[1]) ?: Text(m.value))
+            last = m.range.last + 1
+        }
+        if (last < literal.length) text.insertBefore(Text(literal.substring(last)))
+        text.unlink()
+    }
+
+    private fun toLink(inner: String): Link? {
+        val sep = inner.lastIndexOf('>')
+        val label = (if (sep >= 0) inner.substring(0, sep) else inner).trim()
+        val target = (if (sep >= 0) inner.substring(sep + 1) else inner).trim()
+        val destination = when {
+            target.startsWith("http://") || target.startsWith("https://") -> target
+            else -> PagePaths.normalize(target)?.let(PagePaths::urlPath) ?: return null
+        }
+        return Link(destination, null).apply { appendChild(Text(label.ifEmpty { target })) }
+    }
+}
+
+/** 折りたたみブロック（`#region`） */
+class Region(val title: String) : CustomBlock()
+
+private class RegionRenderer(private val context: HtmlNodeRendererContext) : NodeRenderer {
+    private val html = context.writer
+
+    override fun getNodeTypes(): Set<Class<out Node>> = setOf(Region::class.java)
+
+    override fun render(node: Node) {
+        val region = node as Region
+        html.line()
+        html.tag("details", context.extendAttributes(region, "details", mapOf("class" to "region")))
+        html.tag("summary")
+        html.text(region.title)
+        html.tag("/summary")
+        html.line()
+        var child = region.firstChild
+        while (child != null) {
+            val next = child.next
+            context.render(child)
+            child = next
+        }
+        html.tag("/details")
+        html.line()
+    }
+}
