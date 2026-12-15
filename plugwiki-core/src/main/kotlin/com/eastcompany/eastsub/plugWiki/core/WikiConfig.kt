@@ -34,6 +34,8 @@ data class WikiConfig(
     val minecraftVersion: String = "",
     /** 画像の保存先。null ならページの保存先の隣の textures フォルダ */
     val texturesDir: Path? = null,
+    /** PlugWiki 本体の jar。あれば /download/PlugWiki.jar で配る（連携するプラグインのテスト用） */
+    val pluginJar: Path? = null,
 ) {
     enum class Mode { SERVER, RELAY }
 

@@ -14,6 +14,10 @@ object PagePaths {
     const val AI_GUIDE_DOWNLOAD = "/download/ai-guide.md"
     const val API_JAR_DOWNLOAD = "/download/plugwiki-api.jar"
     const val CLIENT_DOWNLOAD = "/download/PlugWikiClient.java"
+    /** PlugWiki 本体の jar（連携するプラグインのテストサーバー用） */
+    const val PLUGIN_JAR_DOWNLOAD = "/download/PlugWiki.jar"
+    /** GitHub の最新リリースの jar */
+    const val GITHUB_RELEASE_JAR = "https://github.com/Eigorians/PlugWiki/releases/latest/download/PlugWiki.jar"
 
     private const val MAX_LENGTH = 200
 

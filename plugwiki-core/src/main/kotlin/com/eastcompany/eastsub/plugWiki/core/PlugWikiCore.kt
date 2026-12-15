@@ -125,8 +125,14 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         return template
             .replace("{{WIKI_URL}}", config.baseUrl)
             .replace("{{WIKI_TITLE}}", config.title)
+            .replace("{{PLUGIN_JAR}}", pluginJar()?.let { "`${config.baseUrl}${PagePaths.PLUGIN_JAR_DOWNLOAD}`（この Wiki と同じ版）か `${PagePaths.GITHUB_RELEASE_JAR}`" }
+                ?: "`${PagePaths.GITHUB_RELEASE_JAR}`")
             .replace("{{PAGES}}", pages)
     }
+
+    /** 配れる PlugWiki 本体の jar（Paper で動いているときだけ） */
+    internal fun pluginJar(): java.nio.file.Path? =
+        config.pluginJar?.takeIf { java.nio.file.Files.isRegularFile(it) && it.fileName.toString().endsWith(".jar") }
 
     internal fun pageExists(path: String): Boolean = store.find(path) != null
 

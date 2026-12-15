@@ -68,6 +68,7 @@ class PlugWikiPaper : JavaPlugin() {
             // 空ならこのサーバーのバージョンの画像を使う
             minecraftVersion = c.getString("minecraft-version", "")!!.ifBlank { server.minecraftVersion },
             texturesDir = dataFolder.toPath().resolve("textures"),
+            pluginJar = file.toPath(),
             apiKey = apiKey,
             host = c.getString("host", "0.0.0.0")!!,
             port = c.getInt("port", 8080),

@@ -53,7 +53,21 @@ class EmojiTest {
             resolve("magma_block.json").writeText("""{"parent":"minecraft:block/cube_all","textures":{"all":"minecraft:block/magma"}}""")
             resolve("cube_all.json").writeText("""{"parent":"block/cube","textures":{"particle":"#all"}}""")
         }
-        dir.resolve(".complete-v2").writeText("26.3")
+        // チェストは特別な描き方。ふだんの見た目（fallback）の画像から絵を作る（クリスマスの絵は使わない）
+        val chestTex = java.awt.image.BufferedImage(64, 64, java.awt.image.BufferedImage.TYPE_INT_ARGB).apply {
+            for (y in 0 until 64) for (x in 0 until 64) setRGB(x, y, 0xFF8B5A2B.toInt())
+        }
+        javax.imageio.ImageIO.write(chestTex, "png", dir.resolve("entity/chest").createDirectories().resolve("normal.png").toFile())
+        dir.resolve("items/chest.json").writeText(
+            """{"model":{"type":"minecraft:select","property":"minecraft:local_time","pattern":"MM-dd",""" +
+                """"cases":[{"when":["12-25"],"model":{"type":"minecraft:special","base":"minecraft:item/chest","model":{"type":"minecraft:chest","texture":"minecraft:christmas"}}}],""" +
+                """"fallback":{"type":"minecraft:special","base":"minecraft:item/chest","model":{"type":"minecraft:chest","texture":"minecraft:normal"}}}}""",
+        )
+        // 盾など、絵が作れない特別なもの
+        dir.resolve("items/shield.json").writeText(
+            """{"model":{"type":"minecraft:special","base":"minecraft:item/shield","model":{"type":"minecraft:shield"}}}""",
+        )
+        dir.resolve(".complete-v3").writeText("26.3")
         return root
     }
 
@@ -64,6 +78,12 @@ class EmojiTest {
         assertTrue(t.has("diamond") && t.has("stone") && t.has("grass_block"))
         assertEquals("grass_block_side.png", t.file("grass_block")!!.fileName.toString())
         assertEquals("magma.png", t.file("magma_block")!!.fileName.toString())
+
+        val chest = javax.imageio.ImageIO.read(t.file("chest")!!.toFile())
+        assertEquals(ChestIcon.SIZE, chest.width)
+        assertEquals(0, chest.getRGB(0, 0) ushr 24) // 角は透明
+        assertEquals(0xFF, chest.getRGB(ChestIcon.SIZE / 2, ChestIcon.SIZE / 2) ushr 24) // 真ん中はチェスト
+        assertFalse(t.has("shield"))
     }
 
     @Test

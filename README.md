@@ -103,6 +103,8 @@ api-key: "メインの api-key"
 | GET | `/api/emoji` | 使える絵文字の名前（JSON: `ready` / `version` / `names`） |
 | PUT | `/api/files/{ファイル名}` | 画像を送る（png / jpg / gif / webp、1 枚 5 MB まで） |
 | DELETE | `/api/files/{ファイル名}` | 画像を削除 |
+| GET | `/download/PlugWiki.jar` | PlugWiki 本体の jar（Paper で動いているときだけ。連携するプラグインのテストサーバー用） |
+| GET | `/download/PlugWikiClient.java` | 各プラグインにコピーする送信用のソース |
 | GET | `/download/plugwiki-api.jar` | 他プラグイン用の API の jar |
 | GET | `/download/ai-guide.md` | AI 向けの連携ガイド |
 

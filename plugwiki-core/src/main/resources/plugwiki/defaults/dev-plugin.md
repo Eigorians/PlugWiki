@@ -87,6 +87,12 @@ wiki.close();
 | `isAvailable()` | 同じサーバーに PlugWiki があるか |
 | `close()` | onDisable で呼ぶ |
 
+## テストする
+
+テストサーバーにも PlugWiki を入れます。設定を変えずに起動すると、テストサーバーの中に練習用の Wiki が `http://localhost:8080` で立ち上がり、プラグインが送ったページはそこに届きます。本番の Wiki は汚れません。
+
+[PlugWiki.jar をダウンロード](/download/PlugWiki.jar)（この Wiki と同じ版。[GitHub のリリース](https://github.com/Eigorians/PlugWiki/releases/latest) からも取れます）
+
 ## Minecraft の絵文字を使う
 
 本文に `:名前:` と書くと、Minecraft のアイテム・ブロックの画像が表示されます。名前は Material の ID なので、`material.getKey().getKey()`（Kotlin では `material.key.key`）で組み立てられます。使える名前は [絵文字一覧](/emoji) で探せます。

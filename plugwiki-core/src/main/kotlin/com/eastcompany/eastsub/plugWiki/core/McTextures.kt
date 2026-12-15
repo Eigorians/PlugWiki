@@ -95,6 +95,8 @@ class McTextures(
 
         log.info("Minecraft {} の画像を取得しています（初回だけ、裏で行います）", id)
         val dir = root.resolve(id).createDirectories()
+        // 前の版で作った絵は、作り方が変わっているかもしれないので作り直す
+        for (sub in GENERATED) dir.resolve(sub).toFile().deleteRecursively()
         val jar = Files.createTempFile(dir, "client-", ".jar")
         try {
             download(url, jar)
@@ -136,13 +138,15 @@ class McTextures(
                     map.remove(name)
                     return@forEach
                 }
-                val (model, tints, special) = found
+                val (model, tints, special, chest) = found
                 val layers = models.layers(model)
                 when {
+                    // チェスト: チェストの画像から立体の絵を作る
+                    chest != null -> chestIcon(dir, name, chest)?.let { map[name] = it } ?: map.remove(name)
                     // アイテムの絵（layer0, layer1, …）。重ねて、それぞれに色を付ける（ポーションの瓶と中身など）
                     layers.isNotEmpty() ->
                         map[name] = if (layers.size == 1 && tints.getOrNull(0) == null) layers[0] else composed(dir, name, layers, tints)
-                    // チェストや盾などは特別な描き方をするので、正しい絵が作れない。文字のまま残す
+                    // 盾などは特別な描き方をするので、正しい絵が作れない。文字のまま残す
                     special -> map.remove(name)
                     else -> {
                         val texture = models.texture(model) ?: return@forEach
@@ -159,9 +163,12 @@ class McTextures(
         log.info("Minecraft {} の絵文字を {} 個使えます", id, index.size)
     }
 
-    private data class FoundModel(val model: String, val tints: List<Int?>, val special: Boolean)
+    private data class FoundModel(val model: String, val tints: List<Int?>, val special: Boolean, val chest: String? = null)
 
-    /** アイテムの定義から、最初に出てくるモデルと色を探す（条件で見た目が変わるものは最初の候補を使う） */
+    /**
+     * アイテムの定義から、最初に出てくるモデルと色を探す。
+     * 条件で見た目が変わるものは、ふだんの見た目（fallback）を先に見る（クリスマスだけのチェストや、装飾付きの防具を避ける）
+     */
     private fun findModel(el: JsonElement): FoundModel? {
         when (el) {
             is JsonObject -> {
@@ -172,8 +179,18 @@ class McTextures(
                     return FoundModel(model, tints, special = false)
                 }
                 if (type == "minecraft:special" || type == "special") {
-                    el["base"]?.jsonPrimitive?.content?.let { return FoundModel(it, emptyList(), special = true) }
+                    val inner = el["model"] as? JsonObject
+                    val chest = inner?.takeIf { it["type"]?.jsonPrimitive?.content?.removePrefix("minecraft:") == "chest" }
+                        ?.get("texture")?.jsonPrimitive?.content?.removePrefix("minecraft:")
+                    el["base"]?.jsonPrimitive?.content?.let { return FoundModel(it, emptyList(), special = true, chest = chest) }
                 }
+                // 表示する場所で見た目が変わるもの（槍や望遠鏡など）は、インベントリでの見た目を使う
+                if (el["property"]?.jsonPrimitive?.content?.removePrefix("minecraft:") == "display_context") {
+                    (el["cases"] as? JsonArray)?.map { it.jsonObject }
+                        ?.firstOrNull { c -> c["when"].let { w -> (w as? JsonArray)?.any { it.jsonPrimitive.content == "gui" } ?: (w?.jsonPrimitive?.content == "gui") } }
+                        ?.get("model")?.let { m -> findModel(m)?.let { return it } }
+                }
+                el["fallback"]?.let { fb -> findModel(fb)?.let { return it } }
                 for ((key, value) in el) {
                     if (key == "tints") continue
                     findModel(value)?.let { return it }
@@ -222,6 +239,18 @@ class McTextures(
         }
         target.parent.createDirectories()
         ImageIO.write(out, "png", target.toFile())
+        return target
+    }
+
+    /** `entity/chest/<texture>.png` から、インベントリと同じ向きのチェストの絵を `icons/` に一度だけ作る */
+    private fun chestIcon(dir: Path, name: String, texture: String): Path? {
+        val target = dir.resolve("icons").resolve("$name.png")
+        if (target.exists()) return target
+        if (!NAME.matches(texture)) return null
+        val src = dir.resolve("entity/chest/$texture.png").takeIf { it.exists() } ?: return null
+        val img = ImageIO.read(src.toFile()) ?: return null
+        target.parent.createDirectories()
+        ImageIO.write(ChestIcon.render(img), "png", target.toFile())
         return target
     }
 
@@ -363,10 +392,13 @@ class McTextures(
     companion object {
         private const val MANIFEST_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
         /** 取り出し終わった印。取り出す中身を変えたら名前を変えて、取り直させる */
-        private const val COMPLETE = ".complete-v2"
+        private const val COMPLETE = ".complete-v3"
 
-        /** 取り出すもの: 画像（item / block）、アイテムの見た目の定義、モデル */
-        private val EXTRACT = Regex("""assets/minecraft/((?:textures/)?(?:item|block)/[a-z0-9_]+\.png|items/[a-z0-9_]+\.json|models/(?:item|block)/[a-z0-9_/]+\.json)""")
+        /** 取り出すもの: 画像（item / block / チェスト）、アイテムの見た目の定義、モデル */
+        private val EXTRACT = Regex("""assets/minecraft/((?:textures/)?(?:item|block|entity/chest)/[a-z0-9_]+\.png|items/[a-z0-9_]+\.json|models/(?:item|block)/[a-z0-9_/]+\.json)""")
+
+        /** こちらで作った絵の置き場所（取り直すときに消す） */
+        private val GENERATED = listOf("tinted", "composed", "icons")
 
         private val PATH = Regex("""(?:item|block)/[a-z0-9_/]+""")
 

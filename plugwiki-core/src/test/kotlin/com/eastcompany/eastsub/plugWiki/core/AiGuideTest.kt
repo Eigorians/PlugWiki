@@ -42,6 +42,10 @@ class AiGuideTest {
         assertContains(body, "API キーは使わない・聞かない")
         assertContains(body, "https://wiki.example.com/api/emoji")
         assertFalse(body.contains("Authorization: Bearer"))
+        // Paper の外では本体の jar は無いので、GitHub だけを案内する
+        assertContains(body, PagePaths.GITHUB_RELEASE_JAR)
+        assertFalse(body.contains("https://wiki.example.com/download/PlugWiki.jar"))
+        assertTrue(client.get("/download/PlugWiki.jar").status == io.ktor.http.HttpStatusCode.NotFound)
 
         // 各プラグインにコピーする送信用のソースが配られている
         val source = client.get("/download/PlugWikiClient.java")
@@ -59,5 +63,22 @@ class AiGuideTest {
         val page = client.get("/pages/説明").bodyAsText()
         assertContains(page, "href=\"/download/ai-guide.md\"")
         assertContains(page, "download-button")
+    }
+
+    @Test
+    fun servesPluginJar() = testApplication {
+        val dir = Files.createTempDirectory("plugwiki-jar")
+        val jar = dir.resolve("PlugWiki-1.0.jar")
+        Files.write(jar, byteArrayOf(0x50, 0x4B, 3, 4))
+        val wiki = PlugWikiCore(
+            WikiConfig(pagesDir = dir.resolve("pages"), apiKey = "k", publicUrl = "https://wiki.example.com", pluginJar = jar),
+            NOPLogger.NOP_LOGGER,
+        )
+        application { wikiModule(wiki) }
+
+        val res = client.get("/download/PlugWiki.jar")
+        assertContains(res.headers[HttpHeaders.ContentDisposition]!!, "PlugWiki.jar")
+        assertTrue(res.readRawBytes().contentEquals(byteArrayOf(0x50, 0x4B, 3, 4)))
+        assertContains(client.get("/download/ai-guide.md").bodyAsText(), "`https://wiki.example.com/download/PlugWiki.jar`（この Wiki と同じ版）")
     }
 }
