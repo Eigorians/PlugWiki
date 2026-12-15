@@ -7,6 +7,7 @@ import org.commonmark.node.AbstractVisitor
 import org.commonmark.node.BulletList
 import org.commonmark.node.CustomBlock
 import org.commonmark.node.Heading
+import org.commonmark.node.Image
 import org.commonmark.node.Link
 import org.commonmark.node.ListItem
 import org.commonmark.node.Node
@@ -29,7 +30,12 @@ import java.util.IdentityHashMap
  * - `#region` / `#region(タイトル)` 〜 `#endregion` → 折りたたみ（クリックで開く）
  * 存在しないページへのリンクには class="missing" を付ける。
  */
-class MarkdownRenderer(allowHtml: Boolean, private val pageExists: (String) -> Boolean) {
+class MarkdownRenderer(
+    allowHtml: Boolean,
+    private val pageExists: (String) -> Boolean,
+    /** `:名前:` の絵文字があるか（Minecraft の画像） */
+    emojiExists: (String) -> Boolean = { false },
+) {
 
     private val extensions = listOf(
         TablesExtension.create(),
@@ -40,6 +46,7 @@ class MarkdownRenderer(allowHtml: Boolean, private val pageExists: (String) -> B
     // WikiLink はオートリンクより先に処理する（[[名前>https://..]] の URL を先に拾われないように）
     private val parser = Parser.builder()
         .postProcessor(WikiLinkPostProcessor)
+        .postProcessor(EmojiPostProcessor(emojiExists))
         .extensions(extensions)
         .build()
 
@@ -188,6 +195,7 @@ class MarkdownRenderer(allowHtml: Boolean, private val pageExists: (String) -> B
             val st = state.get()
             when (node) {
                 is Heading -> st?.headingIds?.get(node)?.let { attributes["id"] = it }
+                is Image -> if (node.destination.startsWith(EMOJI_PREFIX)) attributes["class"] = "mc-emoji"
                 is BulletList -> if (st?.tocLists?.containsKey(node) == true) attributes["class"] = "toc"
                 is Link -> linkAttributes(node, attributes)
                 else -> {}
@@ -195,6 +203,13 @@ class MarkdownRenderer(allowHtml: Boolean, private val pageExists: (String) -> B
         }
 
         private fun linkAttributes(node: Link, attributes: MutableMap<String, String>) {
+            // /download/ へのリンクはダウンロードボタンにする
+            if (node.destination.startsWith("/download/")) {
+                attributes.remove("rel")
+                attributes["class"] = "download-button"
+                attributes["download"] = ""
+                return
+            }
             if (node.destination.startsWith("#")) {
                 attributes.remove("rel")
                 return
@@ -261,6 +276,45 @@ private object WikiLinkPostProcessor : PostProcessor {
         return Link(destination, null).apply { appendChild(Text(label.ifEmpty { target })) }
     }
 }
+
+/**
+ * `:diamond:` を Minecraft の画像（`/mc/diamond.png`）に置き換える。
+ * 画像が無い名前（`12:30:00` の `30` など）はそのまま文字で残す。コードの中は置き換えない。
+ */
+private class EmojiPostProcessor(private val exists: (String) -> Boolean) : PostProcessor {
+    override fun process(node: Node): Node {
+        node.accept(object : AbstractVisitor() {
+            override fun visit(text: Text) = expand(text)
+        })
+        return node
+    }
+
+    private fun expand(text: Text) {
+        val literal = text.literal
+        if (':' !in literal) return
+        val matches = EMOJI.findAll(literal).filter { exists(it.groupValues[1].lowercase()) }.toList()
+        if (matches.isEmpty()) return
+
+        var last = 0
+        for (m in matches) {
+            if (m.range.first < last) continue // `:a:b:` の重なり
+            val name = m.groupValues[1].lowercase()
+            if (m.range.first > last) text.insertBefore(Text(literal.substring(last, m.range.first)))
+            text.insertBefore(Image(emojiUrl(name), name).apply { appendChild(Text(":$name:")) })
+            last = m.range.last + 1
+        }
+        if (last < literal.length) text.insertBefore(Text(literal.substring(last)))
+        text.unlink()
+    }
+
+    companion object {
+        private val EMOJI = Regex(""":([A-Za-z0-9_]+):""")
+    }
+}
+
+internal const val EMOJI_PREFIX = "/mc/"
+
+internal fun emojiUrl(name: String) = "$EMOJI_PREFIX$name.png"
 
 /** 折りたたみブロック（`#region`） */
 class Region(val title: String) : CustomBlock()

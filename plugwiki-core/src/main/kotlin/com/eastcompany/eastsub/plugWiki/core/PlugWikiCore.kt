@@ -21,11 +21,22 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     @Volatile
     private var renderer = newRenderer(config)
 
+    @Volatile
+    private var files = newFileStore(config)
+
     private var server: WikiServer? = null
     private var menuSync: AtwikiMenuSync? = null
 
+    @Volatile
+    private var textures: McTextures? = null
+
+    internal fun textures(): McTextures? = textures
+
     @Synchronized
     fun start() {
+        if (config.mcEmoji) {
+            textures = McTextures(config.resolvedTexturesDir, config.minecraftVersion, log).also { it.start() }
+        }
         if (store.isEmpty()) {
             DefaultPages.install(store)
             log.info("初期ページを {} に作成しました", store.root)
@@ -46,6 +57,8 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     fun stop() {
         menuSync?.stop()
         menuSync = null
+        textures?.stop()
+        textures = null
         server?.stop()
         server = null
     }
@@ -57,6 +70,7 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         config = newConfig
         store = PageStore(newConfig.pagesDir)
         renderer = newRenderer(newConfig)
+        files = newFileStore(newConfig)
         start()
     }
 
@@ -77,6 +91,17 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
 
     override fun pageUrl(path: String): String = config.baseUrl + PagePaths.urlPath(PagePaths.require(path))
 
+    override fun putFile(path: String, data: ByteArray) = files.write(path, data)
+
+    override fun deleteFile(path: String): Boolean = files.delete(path)
+
+    override fun listFiles(): List<String> = files.list().map { it.path }
+
+    override fun fileUrl(path: String): String =
+        config.baseUrl + PagePaths.fileUrlPath(files.normalize(path) ?: throw IllegalArgumentException("不正なファイル名です: $path"))
+
+    internal fun fileStore(): FileStore = files
+
     // ---- 表示用 ----
 
     internal data class RenderedPage(val path: String, val title: String, val html: String, val lastModified: Instant)
@@ -87,6 +112,21 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         val rightMenuHtml: String?,
         val recent: List<PageInfo>,
     )
+
+    /**
+     * ダウンロード用の AI 指示書。`_aiguide` ページがあればそれを、無ければ同梱のひな形を使い、
+     * {{WIKI_URL}} / {{WIKI_TITLE}} / {{PAGES}} を埋める。API キーは入れない。
+     */
+    internal fun aiGuide(): String {
+        val template = store.read(PagePaths.AI_GUIDE) ?: DefaultPages.aiGuideTemplate()
+        val pages = listPages().sortedBy { it.path }
+            .joinToString("\n") { "- `${it.path}` … ${it.title}" }
+            .ifEmpty { "（まだありません）" }
+        return template
+            .replace("{{WIKI_URL}}", config.baseUrl)
+            .replace("{{WIKI_TITLE}}", config.title)
+            .replace("{{PAGES}}", pages)
+    }
 
     internal fun pageExists(path: String): Boolean = store.find(path) != null
 
@@ -115,5 +155,8 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     private fun defaultTitle(path: String): String =
         if (path == PagePaths.INDEX) "トップページ" else path.substringAfterLast('/')
 
-    private fun newRenderer(c: WikiConfig) = MarkdownRenderer(c.allowHtml) { pageExists(it) }
+    private fun newFileStore(c: WikiConfig) = FileStore(c.resolvedFilesDir, c.maxFileMb.toLong() * 1024 * 1024)
+
+    private fun newRenderer(c: WikiConfig) =
+        MarkdownRenderer(c.allowHtml, pageExists = { pageExists(it) }, emojiExists = { textures?.has(it) == true })
 }

@@ -39,6 +39,22 @@ PlugWiki のページは Markdown で書きます。atwiki と同じ形のリン
 
 階層のあるページは `/` で区切ります: `[[サンプル/ショップ]]`
 
+## 画像
+
+```
+![ボールの画像](/files/サッカー/ball.png)
+```
+
+画像は先に送っておきます（`files` フォルダに置くか、API で送る）。使えるのは png / jpg / gif / webp です。URL には `http://...` のようなドメインを付けず、`/files/` から書きます。
+
+## Minecraft の絵文字
+
+```
+:diamond: ダイヤモンド ×3、:diamond_sword: ダイヤの剣
+```
+
+`:名前:` と書くと、Minecraft のアイテムやブロックの画像が文字の大きさで表示されます。名前は Material の ID を小文字にしたものです（`DIAMOND_SWORD` → `:diamond_sword:`）。使える名前は [絵文字一覧](/emoji) で探せます（クリックでコピー）。
+
 ## 文字の装飾
 
 | 書き方 | 表示 |

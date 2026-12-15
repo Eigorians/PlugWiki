@@ -10,7 +10,8 @@ import java.util.Base64
 /**
  * マイクラサーバーなしで PlugWiki を起動する（見た目の確認や独自サーバーへの移行用）。
  * 環境変数: PLUGWIKI_PORT, PLUGWIKI_DIR, PLUGWIKI_API_KEY, PLUGWIKI_TITLE, PLUGWIKI_PUBLIC_URL,
- *          PLUGWIKI_ATWIKI_MENU_URL, PLUGWIKI_ATWIKI_MENU_INTERVAL
+ *          PLUGWIKI_ATWIKI_MENU_URL, PLUGWIKI_ATWIKI_MENU_INTERVAL, PLUGWIKI_FILES_DIR,
+ *          PLUGWIKI_MC_EMOJI, PLUGWIKI_MC_VERSION（空なら最新のリリース）
  */
 fun main() {
     val log = LoggerFactory.getLogger("PlugWiki")
@@ -25,6 +26,9 @@ fun main() {
 
     val config = WikiConfig(
         pagesDir = Path.of(env["PLUGWIKI_DIR"] ?: "pages"),
+        filesDir = env["PLUGWIKI_FILES_DIR"]?.let { Path.of(it) },
+        mcEmoji = env["PLUGWIKI_MC_EMOJI"]?.toBooleanStrictOrNull() ?: true,
+        minecraftVersion = env["PLUGWIKI_MC_VERSION"].orEmpty(),
         apiKey = apiKey,
         port = env["PLUGWIKI_PORT"]?.toIntOrNull() ?: 8080,
         title = env["PLUGWIKI_TITLE"] ?: "PlugWiki",

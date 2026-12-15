@@ -33,6 +33,21 @@ interface PlugWikiApi {
 
     /** ページの公開 URL。 */
     fun pageUrl(path: String): String
+
+    /**
+     * 画像を保存する（png / jpg / gif / webp）。ページには `![説明](/files/パス)` と書いて貼る。
+     * @throws IllegalArgumentException ファイル名・形式・サイズが不正なとき
+     */
+    fun putFile(path: String, data: ByteArray)
+
+    /** 画像を削除する。削除したら true。 */
+    fun deleteFile(path: String): Boolean
+
+    /** 保存されている画像のパス一覧。 */
+    fun listFiles(): List<String>
+
+    /** 画像の公開 URL。 */
+    fun fileUrl(path: String): String
 }
 
 data class PageInfo(

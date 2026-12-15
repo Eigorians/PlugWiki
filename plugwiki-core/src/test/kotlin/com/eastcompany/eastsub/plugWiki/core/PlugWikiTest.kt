@@ -43,7 +43,7 @@ class PagePathsTest {
 }
 
 class MarkdownRendererTest {
-    private val renderer = MarkdownRenderer(allowHtml = false) { it == "ある" }
+    private val renderer = MarkdownRenderer(allowHtml = false, pageExists = { it == "ある" })
 
     @Test
     fun wikiLinks() {
@@ -163,6 +163,8 @@ class ServerTest {
         assertContains(client.get("/static/wiki.css").bodyAsText(), "#container")
         assertContains(client.get("/pages/手書き").bodyAsText(), "手で置いたページ")
         assertNotNull(wiki.listPages().find { it.path == "サンプル/ショップ" })
+        assertNotNull(wiki.listPages().find { it.path == "開発者向け/AI に編集を頼む" })
+        assertContains(client.get("/pages/開発者向け/プラグインから使う").bodyAsText(), "servicesManager.load")
         assertTrue(wiki.listPages().none { it.path == PagePaths.MENU })
     }
 }

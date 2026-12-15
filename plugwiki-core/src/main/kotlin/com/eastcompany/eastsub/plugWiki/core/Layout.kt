@@ -4,6 +4,13 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.html.respondHtml
 import kotlinx.html.DIV
+import kotlinx.html.InputType
+import kotlinx.html.code
+import kotlinx.html.img
+import kotlinx.html.input
+import kotlinx.html.script
+import kotlinx.html.span
+import kotlinx.html.classes
 import kotlinx.html.a
 import kotlinx.html.body
 import kotlinx.html.div
@@ -90,6 +97,7 @@ private suspend fun ApplicationCall.respondWiki(
                     ul("headbar-menu") {
                         li { a(href = "/list") { +"ページ一覧" } }
                         li { a(href = PagePaths.urlPath("記法ガイド")) { +"ヘルプ" } }
+                        li { a(href = "/emoji") { +"絵文字" } }
                     }
                 }
             }
@@ -226,6 +234,62 @@ internal suspend fun ApplicationCall.respondPageList(wiki: PlugWikiCore) {
                             td { a(href = PagePaths.urlPath(p.path)) { +p.title } }
                             td("path") { +p.path }
                             td { +p.lastModified.format(DATE_TIME) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 使える Minecraft の絵文字の一覧。クリックすると `:名前:` をコピーする */
+internal suspend fun ApplicationCall.respondEmojiList(wiki: PlugWikiCore) {
+    val textures = wiki.textures()
+    val names = textures?.names().orEmpty()
+    val crumbs = listOf(Crumb(wiki.config.title, "/"), Crumb("絵文字一覧", null))
+    respondWiki(wiki, "絵文字一覧", crumbs) {
+        pageInfo(wiki.config.title, "絵文字一覧", null)
+        div("wiki-body") {
+            id = "wikibody"
+            when {
+                textures == null -> p { +"絵文字は無効になっています（config.yml の mc-emoji）。" }
+                names.isEmpty() -> p { +"Minecraft の画像を準備しています。しばらくしてから開き直してください。" }
+                else -> {
+                    p {
+                        +"Minecraft ${textures.resolvedVersion} の画像を、本文に "
+                        code { +":diamond:" }
+                        +" のように書くと絵文字で表示されます。名前は Material の ID（"
+                        code { +"Material.DIAMOND_SWORD" }
+                        +" → "
+                        code { +":diamond_sword:" }
+                        +"）です。クリックするとコピーできます。全 ${names.size} 個。"
+                    }
+                    input(type = InputType.search, classes = "emoji-search") {
+                        id = "emoji-search"
+                        placeholder = "名前で絞り込む（例: sword）"
+                    }
+                    ul("emoji-list") {
+                        names.forEach { n ->
+                            li {
+                                attributes["data-name"] = n
+                                title = ":$n:"
+                                img(src = emojiUrl(n), alt = ":$n:", classes = "mc-emoji") { attributes["loading"] = "lazy" }
+                                span { +n }
+                            }
+                        }
+                    }
+                    script {
+                        unsafe {
+                            +"""
+                            (function(){
+                              var q=document.getElementById('emoji-search'), items=document.querySelectorAll('.emoji-list li');
+                              q.addEventListener('input',function(){var v=q.value.trim().toLowerCase();
+                                items.forEach(function(li){li.style.display=li.dataset.name.indexOf(v)>=0?'':'none';});});
+                              items.forEach(function(li){li.addEventListener('click',function(){
+                                var t=':'+li.dataset.name+':'; if(navigator.clipboard) navigator.clipboard.writeText(t);
+                                li.classList.add('copied'); setTimeout(function(){li.classList.remove('copied');},800);});});
+                            })();
+                            """.trimIndent()
                         }
                     }
                 }

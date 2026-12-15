@@ -9,6 +9,10 @@ object PagePaths {
     const val INDEX = "index"
     const val MENU = "_menu"
     const val RIGHT_MENU = "_rightmenu"
+    /** あればダウンロード用の AI 指示書のひな形として使う */
+    const val AI_GUIDE = "_aiguide"
+    const val AI_GUIDE_DOWNLOAD = "/download/ai-guide.md"
+    const val API_JAR_DOWNLOAD = "/download/plugwiki-api.jar"
 
     private const val MAX_LENGTH = 200
 
@@ -35,6 +39,9 @@ object PagePaths {
     /** ページの URL パス（/pages/...）。トップページは / */
     fun urlPath(path: String): String =
         if (path == INDEX) "/" else "/pages/" + path.split('/').joinToString("/") { encode(it) }
+
+    /** 画像の URL パス（/files/...） */
+    fun fileUrlPath(path: String): String = "/files/" + path.split('/').joinToString("/") { encode(it) }
 
     /** urlPath の逆変換。ページへのリンクでなければ null */
     fun fromUrlPath(url: String): String? {

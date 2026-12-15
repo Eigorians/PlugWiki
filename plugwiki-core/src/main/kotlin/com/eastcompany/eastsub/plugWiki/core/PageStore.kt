@@ -34,7 +34,10 @@ class PageStore(root: Path) {
     fun lastModified(path: String): Instant? = find(path)?.getLastModifiedTime()?.toInstant()
 
     fun write(path: String, text: String): Unit = synchronized(writeLock) {
-        val target = find(path) ?: fileFor(path, "md")
+        val existing = find(path)
+        // 中身が同じなら書き込まない（起動のたびに送るプラグインがあっても「最近更新されたページ」に出ないように）
+        if (existing != null && read(path) == text.removePrefix("\uFEFF")) return
+        val target = existing ?: fileFor(path, "md")
         target.parent.createDirectories()
         // 一時ファイルに書いてから置き換える（書きかけを読まれないように）
         val tmp = Files.createTempFile(target.parent, ".plugwiki-", ".tmp")

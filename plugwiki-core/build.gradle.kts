@@ -3,6 +3,11 @@ plugins {
 }
 
 val ktorVersion = "3.6.2"
+
+// /download/plugwiki-api.jar で配るために、API の jar をリソースに同梱する
+val apiJar: Configuration by configurations.creating {
+    isTransitive = false
+}
 val commonmarkVersion = "0.33.0"
 
 dependencies {
@@ -20,6 +25,8 @@ dependencies {
     implementation("org.commonmark:commonmark-ext-gfm-strikethrough:$commonmarkVersion")
     implementation("org.commonmark:commonmark-ext-autolink:$commonmarkVersion")
 
+    apiJar(project(":plugwiki-api"))
+
     testImplementation(kotlin("test"))
     testImplementation("io.ktor:ktor-server-test-host:$ktorVersion")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
@@ -27,6 +34,13 @@ dependencies {
 
 kotlin {
     jvmToolchain(25)
+}
+
+tasks.processResources {
+    from(apiJar) {
+        into("plugwiki")
+        rename { "plugwiki-api.jar" }
+    }
 }
 
 tasks.test {

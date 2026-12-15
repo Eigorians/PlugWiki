@@ -53,6 +53,12 @@ class PlugWikiPaper : JavaPlugin() {
         }
         return WikiConfig(
             pagesDir = dataFolder.toPath().resolve(c.getString("pages-dir", "pages")!!),
+            filesDir = dataFolder.toPath().resolve(c.getString("files-dir", "files")!!),
+            maxFileMb = c.getInt("max-image-size-mb", 5),
+            mcEmoji = c.getBoolean("mc-emoji", true),
+            // 空ならこのサーバーのバージョンの画像を使う
+            minecraftVersion = c.getString("minecraft-version", "")!!.ifBlank { server.minecraftVersion },
+            texturesDir = dataFolder.toPath().resolve("textures"),
             apiKey = apiKey,
             host = c.getString("host", "0.0.0.0")!!,
             port = c.getInt("port", 8080),

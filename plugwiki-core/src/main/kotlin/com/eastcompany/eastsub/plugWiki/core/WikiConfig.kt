@@ -4,6 +4,10 @@ import java.nio.file.Path
 
 data class WikiConfig(
     val pagesDir: Path,
+    /** 画像の保存先。null ならページの保存先の隣の files フォルダ */
+    val filesDir: Path? = null,
+    /** 画像 1 枚の上限（MB） */
+    val maxFileMb: Int = 5,
     val apiKey: String,
     val host: String = "0.0.0.0",
     val port: Int = 8080,
@@ -18,7 +22,19 @@ data class WikiConfig(
     val atwikiMenuUrl: String = "",
     /** 取り込む間隔（分） */
     val atwikiMenuIntervalMinutes: Long = 5,
+    /** Minecraft の画像を絵文字（`:diamond:`）に使うか */
+    val mcEmoji: Boolean = true,
+    /** 画像を取得する Minecraft のバージョン。空なら最新のリリース */
+    val minecraftVersion: String = "",
+    /** 画像の保存先。null ならページの保存先の隣の textures フォルダ */
+    val texturesDir: Path? = null,
 ) {
+    val resolvedTexturesDir: Path
+        get() = texturesDir ?: pagesDir.toAbsolutePath().normalize().resolveSibling("textures")
+
+    val resolvedFilesDir: Path
+        get() = filesDir ?: pagesDir.toAbsolutePath().normalize().resolveSibling("files")
+
     val baseUrl: String
         get() = publicUrl.ifBlank { "http://localhost:$port" }.trimEnd('/')
 }

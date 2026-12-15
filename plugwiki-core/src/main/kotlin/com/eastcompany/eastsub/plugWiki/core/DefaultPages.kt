@@ -8,6 +8,10 @@ internal object DefaultPages {
         "menu" to PagePaths.MENU,
         "syntax" to "記法ガイド",
         "shop-sample" to "サンプル/ショップ",
+        "dev" to "開発者向け",
+        "dev-plugin" to "開発者向け/プラグインから使う",
+        "dev-http" to "開発者向け/HTTP API",
+        "dev-ai" to "開発者向け/AI に編集を頼む",
     )
 
     /** `_menu` が無いときに使うメニュー */
@@ -22,6 +26,17 @@ internal object DefaultPages {
             store.write(path, text)
         }
     }
+
+    fun aiGuideTemplate(): String = resource("/plugwiki/ai-guide.md")
+
+    /** 他プラグインが compileOnly で使う API の jar */
+    fun apiJar(): ByteArray? =
+        DefaultPages::class.java.getResourceAsStream("/plugwiki/plugwiki-api.jar")?.use { it.readBytes() }
+
+    private fun resource(name: String): String =
+        DefaultPages::class.java.getResourceAsStream(name)
+            ?.use { it.readBytes().toString(Charsets.UTF_8) }
+            .orEmpty()
 
     fun css(): String =
         DefaultPages::class.java.getResourceAsStream("/plugwiki/static/wiki.css")

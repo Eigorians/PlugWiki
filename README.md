@@ -83,6 +83,12 @@ wiki.putPage("shop/weapons", buildString {
 
 `putPage` はファイルに書き込むだけなので、メインスレッドから呼んでも問題ありません。大量に書くときは非同期で呼んでください。
 
+## Minecraft の絵文字
+
+本文に `:diamond:` のように書くと、Minecraft のアイテム・ブロックの画像が文字の大きさで表示されます（名前は Material の ID の小文字）。使える名前は `/emoji` で一覧できます。
+
+画像はリポジトリには含めません。初回起動時に Mojang の公式配布元からサーバーと同じバージョンのクライアント jar を取得し、`item` と `block` の画像だけを `plugins/PlugWiki/textures/<バージョン>/` に取り出します（jar は消します）。取得は裏で行うので起動は遅くならず、2 回目以降はダウンロードしません。`config.yml` の `mc-emoji: false` で無効にできます。
+
 ## HTTP API
 
 書き込みには `config.yml` の `api-key` が必要です（初回起動時に自動で作成されます）。
@@ -93,6 +99,14 @@ wiki.putPage("shop/weapons", buildString {
 | GET | `/api/pages/{ページ名}` | 本文（Markdown） |
 | PUT | `/api/pages/{ページ名}` | 作成・上書き（本文を Markdown で送る）。作成は 201、上書きは 204 |
 | DELETE | `/api/pages/{ページ名}` | 削除 |
+| GET | `/api/files` | 画像の一覧（JSON） |
+| GET | `/api/emoji` | 使える絵文字の名前（JSON: `ready` / `version` / `names`） |
+| PUT | `/api/files/{ファイル名}` | 画像を送る（png / jpg / gif / webp、1 枚 5 MB まで） |
+| DELETE | `/api/files/{ファイル名}` | 画像を削除 |
+| GET | `/download/plugwiki-api.jar` | 他プラグイン用の API の jar |
+| GET | `/download/ai-guide.md` | AI 向けの連携ガイド |
+
+画像は `plugins/PlugWiki/files` に保存され、`/files/{ファイル名}` で配信されます。ページには `![説明](/files/サッカー/ball.png)` と書いて貼ります。SVG はスクリプトを含められるため受け付けません。
 
 ```
 curl -X PUT -H "Authorization: Bearer <api-key>" -H "Content-Type: text/markdown; charset=utf-8" --data-binary @weapons.md http://localhost:8080/api/pages/shop/weapons

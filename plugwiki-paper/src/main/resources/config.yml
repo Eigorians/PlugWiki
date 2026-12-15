@@ -18,6 +18,10 @@ api-key: ""
 # ページの保存先（プラグインフォルダからの相対パス）
 pages-dir: pages
 
+# 画像の保存先（プラグインフォルダからの相対パス）と、1 枚あたりの上限（MB）
+files-dir: files
+max-image-size-mb: 5
+
 # Markdown の中に書いた HTML をそのまま出すか（信頼できる人しか書かないなら true でもよい）
 allow-html: false
 
@@ -30,3 +34,9 @@ recent-count: 10
 atwiki-menu-url: ""
 # 取り込む間隔（分）
 atwiki-menu-interval-minutes: 5
+
+# Minecraft のアイテム・ブロックの画像を絵文字（:diamond: など）に使うか
+# 初回だけ Mojang の公式配布元から画像を取得します（裏で行うので起動は遅くなりません）
+mc-emoji: true
+# 画像のバージョン。空ならこのサーバーと同じバージョン
+minecraft-version: ""
