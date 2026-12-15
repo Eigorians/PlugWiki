@@ -29,6 +29,10 @@ internal object DefaultPages {
 
     fun aiGuideTemplate(): String = resource("/plugwiki/ai-guide.md")
 
+    /** 各プラグインにコピーして使う送信用のソース */
+    fun clientSource(): String? =
+        DefaultPages::class.java.getResourceAsStream("/plugwiki/PlugWikiClient.java")?.use { String(it.readBytes(), Charsets.UTF_8) }
+
     /** 他プラグインが compileOnly で使う API の jar */
     fun apiJar(): ByteArray? =
         DefaultPages::class.java.getResourceAsStream("/plugwiki/plugwiki-api.jar")?.use { it.readBytes() }

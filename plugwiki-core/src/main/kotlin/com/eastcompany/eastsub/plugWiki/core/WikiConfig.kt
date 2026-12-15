@@ -3,6 +3,12 @@ package com.eastcompany.eastsub.plugWiki.core
 import java.nio.file.Path
 
 data class WikiConfig(
+    /** server: このサーバーで Wiki を公開する / relay: 受け取ったページをメインの Wiki へ送る */
+    val mode: Mode = Mode.SERVER,
+    /** 中継モードの送り先（メインの Wiki の public-url） */
+    val relayUrl: String = "",
+    /** 中継モードで送れなかったときに送り直す間隔（秒） */
+    val relayRetrySeconds: Long = 30,
     val pagesDir: Path,
     /** 画像の保存先。null ならページの保存先の隣の files フォルダ */
     val filesDir: Path? = null,
@@ -29,6 +35,8 @@ data class WikiConfig(
     /** 画像の保存先。null ならページの保存先の隣の textures フォルダ */
     val texturesDir: Path? = null,
 ) {
+    enum class Mode { SERVER, RELAY }
+
     val resolvedTexturesDir: Path
         get() = texturesDir ?: pagesDir.toAbsolutePath().normalize().resolveSibling("textures")
 

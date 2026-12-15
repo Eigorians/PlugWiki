@@ -164,7 +164,7 @@ class ServerTest {
         assertContains(client.get("/pages/手書き").bodyAsText(), "手で置いたページ")
         assertNotNull(wiki.listPages().find { it.path == "サンプル/ショップ" })
         assertNotNull(wiki.listPages().find { it.path == "開発者向け/AI に編集を頼む" })
-        assertContains(client.get("/pages/開発者向け/プラグインから使う").bodyAsText(), "servicesManager.load")
+        assertContains(client.get("/pages/開発者向け/プラグインから使う").bodyAsText(), "new PlugWikiClient(this")
         assertTrue(wiki.listPages().none { it.path == PagePaths.MENU })
     }
 }

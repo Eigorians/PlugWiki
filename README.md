@@ -7,7 +7,8 @@
 | モジュール | 役割 |
 |:--|:--|
 | `plugwiki-api` | 他プラグインが `compileOnly` で使うインターフェース（依存なし） |
-| `plugwiki-core` | Wiki 本体。Web サーバー（Ktor）、ページ保存、Markdown 描画。Bukkit に依存しない |
+| `plugwiki-client` | 各プラグインにコピーして使う送信用の 1 ファイル（`PlugWikiClient.java`）。キー不要で、同じサーバーの PlugWiki に渡す |
+| `plugwiki-core` | Wiki 本体。Web サーバー（Ktor）、ページ保存、Markdown 描画、中継モード。Bukkit に依存しない |
 | `plugwiki-paper` | Paper プラグイン。core を起動してコマンドとサービスを登録する |
 | `plugwiki-standalone` | マイクラなしで起動（見た目の確認用、独自サーバーへの移行用） |
 
@@ -54,34 +55,33 @@ atwiki-menu-interval-minutes: 5
 - 中身が変わったときだけ書き込み、取得に失敗したときは今のメニューを残します
 - 有効にしている間は `_menu.md` を手で編集しても上書きされます
 
-## 他プラグインから使う（同じ Paper サーバー）
+## 他プラグインから使う
 
-```kotlin
-// build.gradle.kts
-compileOnly(files("libs/plugwiki-api-1.0-SNAPSHOT.jar"))
+プラグインは同じサーバーの PlugWiki にページを渡すだけで、API キーも Wiki の URL も持ちません。ゲーム内のデータ（ショップ、座標など）が変わったときに送れば、Wiki がその場で更新されます。
+
+1. `plugwiki-client/.../PlugWikiClient.java`（Wiki の `/download/PlugWikiClient.java` からも取れる）を自分のプラグインにコピーし、`package` を書き換える。依存の追加は不要で、plugin.yml / paper-plugin.yml のどちらでも動く
+2. 説明のページは `src/main/resources/wiki/*.md` に置くと、起動時にまとめて送られる（`wiki/index.md` → root、`wiki/更新履歴.md` → root/更新履歴）
+3. データが変わったら `putPage`
+
+```java
+wiki = new PlugWikiClient(this, getConfig().getString("wiki-root", "MyPlugin"));
+wiki.publishResources();
+wiki.putPage("ショップ", buildShopMarkdown()); // MyPlugin/ショップ。すぐ戻り、裏で送る
 ```
+
+`PlugWikiApi`（`plugwiki-api`）を ServicesManager から直接使うこともできますが、plugin.yml 形式のプラグインからはクラスが見えない場合があるので、通常は PlugWikiClient を使ってください。
+
+### 中継モード（Wiki を置かないサーバー）
+
+ロビーやミニゲームなど別のサーバーにも PlugWiki を入れ、`mode: relay` にすると、そのサーバーのプラグインが送ったページを PlugWiki がメインの Wiki へ転送します。API キーを持つのは中継の PlugWiki だけです。
 
 ```yaml
-# 使う側の paper-plugin.yml
-dependencies:
-  server:
-    PlugWiki:
-      load: BEFORE
-      required: true
-      join-classpath: true
+mode: relay
+relay-url: "https://wiki.example.com"   # メインの public-url
+api-key: "メインの api-key"
 ```
 
-```kotlin
-val wiki = server.servicesManager.load(PlugWikiApi::class.java) ?: return
-wiki.putPage("shop/weapons", buildString {
-    appendLine("# 武器ショップ")
-    appendLine("| アイテム | 価格 |")
-    appendLine("|:--|--:|")
-    items.forEach { appendLine("| ${it.name} | ${it.price} |") }
-})
-```
-
-`putPage` はファイルに書き込むだけなので、メインスレッドから呼んでも問題ありません。大量に書くときは非同期で呼んでください。
+メインに届かない間の書き込みは覚えておき、`relay-retry-seconds` ごとに送り直します（同じページは最新の内容だけ。サーバーを止めると送信待ちは消えます）。
 
 ## Minecraft の絵文字
 

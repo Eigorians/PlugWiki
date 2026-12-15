@@ -158,5 +158,7 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     private fun newFileStore(c: WikiConfig) = FileStore(c.resolvedFilesDir, c.maxFileMb.toLong() * 1024 * 1024)
 
     private fun newRenderer(c: WikiConfig) =
-        MarkdownRenderer(c.allowHtml, pageExists = { pageExists(it) }, emojiExists = { textures?.has(it) == true })
+        MarkdownRenderer(c.allowHtml, pageExists = { pageExists(it) }, emojiExists = { textures?.has(it) == true },
+            pagePaths = { store.list().map { it.path }.filterNot(PagePaths::isSpecial) },
+        )
 }

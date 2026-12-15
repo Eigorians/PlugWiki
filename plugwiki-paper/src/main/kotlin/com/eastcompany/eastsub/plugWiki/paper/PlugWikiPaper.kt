@@ -1,7 +1,7 @@
 package com.eastcompany.eastsub.plugWiki.paper
 
 import com.eastcompany.eastsub.plugWiki.api.PlugWikiApi
-import com.eastcompany.eastsub.plugWiki.core.PlugWikiCore
+import com.eastcompany.eastsub.plugWiki.core.PlugWikiNode
 import com.eastcompany.eastsub.plugWiki.core.WikiConfig
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents
 import org.bukkit.plugin.ServicePriority
@@ -11,15 +11,15 @@ import java.util.Base64
 
 class PlugWikiPaper : JavaPlugin() {
 
-    lateinit var wiki: PlugWikiCore
+    lateinit var wiki: PlugWikiNode
         private set
 
     override fun onEnable() {
         saveDefaultConfig()
-        wiki = PlugWikiCore(loadWikiConfig(), slF4JLogger)
+        wiki = PlugWikiNode(loadWikiConfig(), slF4JLogger)
         withPluginClassLoader { wiki.start() }
 
-        // 同じサーバーの他プラグインから使えるように登録
+        // 同じサーバーの他プラグインから使えるように登録（中継モードでも同じ PlugWikiApi）
         server.servicesManager.register(PlugWikiApi::class.java, wiki, this, ServicePriority.Normal)
 
         lifecycleManager.registerEventHandler(LifecycleEvents.COMMANDS) { event ->
@@ -44,14 +44,23 @@ class PlugWikiPaper : JavaPlugin() {
     private fun loadWikiConfig(): WikiConfig {
         reloadConfig()
         val c = config
+        val mode = when (c.getString("mode", "server")!!.trim().lowercase()) {
+            "relay" -> WikiConfig.Mode.RELAY
+            else -> WikiConfig.Mode.SERVER
+        }
         var apiKey = c.getString("api-key").orEmpty().trim()
-        if (apiKey.isEmpty()) {
+        if (mode == WikiConfig.Mode.RELAY && apiKey.isEmpty()) {
+            logger.severe("中継モードには、メインの Wiki の api-key を config.yml に設定してください")
+        } else if (apiKey.isEmpty()) {
             apiKey = generateApiKey()
             c.set("api-key", apiKey)
             saveConfig()
             logger.info("API キーを作成して config.yml に保存しました")
         }
         return WikiConfig(
+            mode = mode,
+            relayUrl = c.getString("relay-url").orEmpty().trim(),
+            relayRetrySeconds = c.getLong("relay-retry-seconds", 30),
             pagesDir = dataFolder.toPath().resolve(c.getString("pages-dir", "pages")!!),
             filesDir = dataFolder.toPath().resolve(c.getString("files-dir", "files")!!),
             maxFileMb = c.getInt("max-image-size-mb", 5),

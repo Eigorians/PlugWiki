@@ -1,109 +1,118 @@
 # プラグインから使う
 
-同じ Paper サーバーで動いているプラグインから、PlugWiki のページを作ったり直したりする方法です。
+自分のプラグインから、PlugWiki にページを送る方法です。ショップのラインナップや座標など、ゲーム内のデータが変わったらすぐ Wiki に反映できます。
 
 #contents
 
-## 1. API の jar を参照する
+## しくみ
 
-API の jar はこの Wiki からダウンロードできます。動いている Wiki と同じバージョンです。
+- プラグインは、同じサーバーにある PlugWiki にページを渡すだけです。API キーも Wiki の URL も要りません
+- Wiki を置いていないサーバー（ロビーなど）では、そのサーバーの PlugWiki を **中継モード** にすれば、PlugWiki がメインの Wiki へ送ってくれます（下の「別のサーバーから送る」）
+- プラグインのコードは、どちらの場合も同じです
 
-[plugwiki-api.jar をダウンロード](/download/plugwiki-api.jar)
+## 1. PlugWikiClient.java をコピーする
 
-プロジェクトの `libs` フォルダに保存し、`compileOnly` で参照します。実体はサーバー上の PlugWiki にあるので、自分の jar には同梱しません。
+[PlugWikiClient.java をダウンロード](/download/PlugWikiClient.java)
 
-```
-// build.gradle.kts
-dependencies {
-    compileOnly(files("libs/plugwiki-api.jar"))
-}
-```
+自分のプラグインのソースにコピーし、1 行目の `package` を置いた場所のパッケージに書き換えます。Kotlin のプラグインでも `src/main/java` に Java のファイルとして置けます。
 
-AI に連携を頼むときは、[[AI に編集を頼む>開発者向け/AI に編集を頼む]] の指示書を渡せば、AI がこの jar の取得から組み込みまで行えます。
+- 依存の追加や jar の同梱は要りません
+- plugin.yml / paper-plugin.yml のどちらのプラグインでも動きます
+- PlugWiki が入っていないサーバーでは何もしません（エラーになりません）
 
-## 2. 依存を宣言する
-
-### paper-plugin.yml の場合
+読み込み順をそろえるため、依存だけ宣言しておきます。
 
 ```
+# plugin.yml
+softdepend: [PlugWiki]
+```
+
+```
+# paper-plugin.yml
 dependencies:
   server:
     PlugWiki:
       load: BEFORE
-      required: false     # PlugWiki が無くても動かすなら false
-      join-classpath: true
+      required: false
 ```
 
-### plugin.yml の場合
+## 2. 説明のページを同梱する
+
+`src/main/resources/wiki/` に Markdown を置くと、サーバー起動時にまとめて送られます。
+
+| ファイル | Wiki のページ |
+|:--|:--|
+| `wiki/index.md` | `root`（プラグインのトップページ） |
+| `wiki/コマンド.md` | `root/コマンド` |
+| `wiki/更新履歴.md` | `root/更新履歴` |
+| `wiki/images/ball.png` | 画像 `root/images/ball.png` |
+
+`root` はプラグインのページを置く階層（例: `ResourcePackFlow`）です。本文の `{{root}}` は root に置き換わるので、ページ同士のリンクは `[[コマンド>{{root}}/コマンド]]` と書きます。トップページに `#ls({{root}})` と書くと、全ページへのリンクが自動で並びます。
+
+中身が前回と同じなら書き込まれないので、起動のたびに「最近更新されたページ」に出ることはありません。
+
+## 3. コード
 
 ```
-softdepend: [PlugWiki]
-```
+// onEnable
+wiki = new PlugWikiClient(this, getConfig().getString("wiki-root", "ResourcePackFlow"));
+wiki.publishResources();   // wiki/ のページと画像を送る
+updateShopPage();          // リアルタイムのページの最初の内容
 
-PlugWiki は paper-plugin 形式です。plugin.yml 形式のプラグインから PlugWiki のクラスが見えない場合は、[[HTTP API>開発者向け/HTTP API]] を使ってください。
-
-## 3. ページを書く
-
-ServicesManager から `PlugWikiApi` を取り出して呼びます。例はショップの一覧ページを作るものです。
-
-```
-import com.eastcompany.eastsub.plugWiki.api.PlugWikiApi
-
-fun updateShopPage() {
-    val wiki = server.servicesManager.load(PlugWikiApi::class.java) ?: return // PlugWiki が無ければ何もしない
-    val md = buildString {
-        appendLine("# アドミンショップ")
-        appendLine()
-        appendLine("| アイテム | 価格 | 在庫 |")
-        appendLine("|:--|--:|--:|")
-        shopItems.forEach { appendLine("| ${it.name} | ${it.price} | ${it.stock} |") }
+// ショップの中身を変えたとき・座標を設定したとき など
+void updateShopPage() {
+    StringBuilder md = new StringBuilder("# ショップ\n\n| アイテム | 価格 |\n|:--|--:|\n");
+    for (ShopItem item : shop.items()) {
+        md.append("| :").append(item.material().getKey().getKey()).append(": ")
+          .append(item.name()).append(" | ").append(item.price()).append(" |\n");
     }
-    // ファイル書き込みなので念のため非同期で
-    server.scheduler.runTaskAsynchronously(plugin, Runnable { wiki.putPage("ショップ/アドミン", md) })
+    wiki.putPage("ショップ", md.toString());   // root/ショップ。すぐ戻り、裏で送る
 }
+
+// onDisable
+wiki.close();
 ```
 
 ## 使えるメソッド
 
 | メソッド | 動き |
 |:--|:--|
-| `putPage(ページ名, 本文)` | 作成、または丸ごと上書き |
-| `getPage(ページ名)` | 今の本文（無ければ null） |
-| `deletePage(ページ名)` | 削除 |
-| `listPages()` | ページ一覧（`path` / `title` / `lastModified`） |
-| `pageUrl(ページ名)` | ページの URL（ゲーム内でリンクを出すときに） |
-| `putFile(ファイル名, バイト列)` | 画像を保存（png / jpg / gif / webp） |
-| `deleteFile(ファイル名)` | 画像を削除 |
-| `listFiles()` | 画像の一覧 |
-| `fileUrl(ファイル名)` | 画像の URL |
-
-ページ名が不正（`..` を含むなど）なときは `putPage` が、画像の形式やサイズが不正なときは `putFile` が `IllegalArgumentException` を投げます。
+| `new PlugWikiClient(plugin, root)` | root はこのプラグインのページを置く階層 |
+| `publishResources()` | jar の `wiki/` のページと画像を送る（起動時に 1 回） |
+| `putPage(名前, 本文)` | ページを作る・丸ごと置き換える。名前は root からの相対名（`""` は root そのもの）。メインスレッドから呼んでよい |
+| `deletePage(名前)` | ページを消す |
+| `putFile(名前, バイト列)` | 画像を送る（png / jpg / gif / webp） |
+| `pageUrl(名前)` | ページの URL（PlugWiki が無ければ null） |
+| `getPage(名前)` | 今の本文（中継モードではネットワーク越しなので、メインスレッドでは呼ばない） |
+| `isAvailable()` | 同じサーバーに PlugWiki があるか |
+| `close()` | onDisable で呼ぶ |
 
 ## Minecraft の絵文字を使う
 
-本文に `:名前:` と書くと、Minecraft のアイテム・ブロックの画像が表示されます。名前は Material の ID なので、そのまま組み立てられます。
-
-```
-val rows = items.joinToString("\n") { "| :${it.material.key.key}: ${it.name} | ${it.price} |" }
-```
-
-## 画像を載せる
-
-```
-// プラグインの jar に入っている画像を Wiki に送り、ページに貼る
-val png = getResource("wiki/ball.png")!!.readBytes()
-wiki.putFile("$root/ball.png", png)
-wiki.putPage(root, "# サッカー\n\n![ボール](/files/$root/ball.png)\n")
-```
+本文に `:名前:` と書くと、Minecraft のアイテム・ブロックの画像が表示されます。名前は Material の ID なので、`material.getKey().getKey()`（Kotlin では `material.key.key`）で組み立てられます。使える名前は [絵文字一覧](/emoji) で探せます。
 
 ## ゲーム内にリンクを出す
 
 ```
-val url = wiki.pageUrl("ショップ/アドミン")
-player.sendMessage(
-    Component.text("ショップの一覧はこちら", NamedTextColor.AQUA)
-        .clickEvent(ClickEvent.openUrl(url))
-)
+String url = wiki.pageUrl("ショップ");
+if (url != null) {
+    player.sendMessage(Component.text("ショップの一覧（Wiki）")
+        .clickEvent(ClickEvent.openUrl(url)));
+}
 ```
 
-本文の書き方は [[記法ガイド]] を見てください。
+## 別のサーバーから送る（中継モード）
+
+Wiki を置いていないサーバー（ロビー、ミニゲームなど）にも PlugWiki を入れて、`config.yml` を次のようにします。
+
+```
+mode: relay
+relay-url: "https://wiki.example.com"   # メインの Wiki の public-url
+api-key: "メインの Wiki の api-key"
+```
+
+そのサーバーのプラグインが送ったページは、PlugWiki がキーを付けてメインの Wiki へ送ります。メインが止まっている間の分は覚えておき、つながったら送り直します（同じページは最新の内容だけ）。`/plugwiki status` で送り先と送信待ちの件数を確かめられます。
+
+## PlugWikiApi を直接使う場合
+
+PlugWikiClient を使わずに、`PlugWikiApi` を ServicesManager から取って呼ぶこともできます（[plugwiki-api.jar](/download/plugwiki-api.jar) を `compileOnly` で参照）。ただし、plugin.yml 形式のプラグインから PlugWiki のクラスが見えない場合があるので、通常は PlugWikiClient をおすすめします。

@@ -13,6 +13,7 @@ object PagePaths {
     const val AI_GUIDE = "_aiguide"
     const val AI_GUIDE_DOWNLOAD = "/download/ai-guide.md"
     const val API_JAR_DOWNLOAD = "/download/plugwiki-api.jar"
+    const val CLIENT_DOWNLOAD = "/download/PlugWikiClient.java"
 
     private const val MAX_LENGTH = 200
 
@@ -50,6 +51,9 @@ object PagePaths {
         val raw = url.removePrefix("/pages/").substringBefore('#').substringBefore('?')
         return normalize(raw.split('/').joinToString("/") { URLDecoder.decode(it, UTF_8) })
     }
+
+    /** API の URL パス用に、ページ名・ファイル名の区切りごとにエンコードする */
+    fun encodePath(path: String): String = path.split('/').joinToString("/") { encode(it) }
 
     private fun encode(segment: String) = URLEncoder.encode(segment, UTF_8).replace("+", "%20")
 }

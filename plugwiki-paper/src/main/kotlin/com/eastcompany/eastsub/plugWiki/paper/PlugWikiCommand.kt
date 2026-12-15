@@ -18,7 +18,7 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
         val sender = source.sender
         when (args.firstOrNull()?.lowercase()) {
             null -> {
-                val url = plugin.wiki.config.baseUrl + "/"
+                val url = plugin.wiki.publicBaseUrl + "/"
                 sender.sendMessage(
                     Component.text("Wiki: ", NamedTextColor.GRAY).append(
                         Component.text(url, NamedTextColor.AQUA)
@@ -30,14 +30,7 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
 
             "status" -> {
                 if (!sender.hasPermission(ADMIN)) return noPermission(source)
-                val w = plugin.wiki
-                val state = if (w.isRunning) "起動中" else "停止中"
-                sender.sendMessage(
-                    Component.text(
-                        "PlugWiki: $state / ${w.config.host}:${w.config.port} / ${w.listPages().size} ページ",
-                        NamedTextColor.GREEN,
-                    ),
-                )
+                sender.sendMessage(Component.text("PlugWiki: " + plugin.wiki.statusLine(), NamedTextColor.GREEN))
             }
 
             "reload" -> {
@@ -46,7 +39,7 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
                 plugin.reloadWiki {
                     val ok = plugin.wiki.isRunning
                     sender.sendMessage(
-                        if (ok) Component.text("再読み込みしました: ${plugin.wiki.config.baseUrl}/", NamedTextColor.GREEN)
+                        if (ok) Component.text("再読み込みしました: " + plugin.wiki.statusLine(), NamedTextColor.GREEN)
                         else Component.text("Web サーバーを起動できませんでした。コンソールを確認してください", NamedTextColor.RED),
                     )
                 }

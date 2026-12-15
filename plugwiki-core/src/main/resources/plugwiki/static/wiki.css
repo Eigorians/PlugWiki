@@ -310,3 +310,9 @@ img.mc-emoji, .wiki-body img.mc-emoji {
 .emoji-list li.copied { background: #e8f6e8; }
 .emoji-list li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .emoji-list img.mc-emoji { width: 24px; height: 24px; flex: none; }
+
+/* ---- #ls のページ一覧 ---- */
+.wiki-body ul.pagelist, .wiki-body ul.pagelist ul { list-style: none; padding-left: 1.2em; }
+.wiki-body ul.pagelist { padding-left: 0.2em; }
+.wiki-body ul.pagelist li::before { content: "┣ "; color: #bbb; }
+.wiki-body ul.pagelist li:last-child::before { content: "┗ "; }

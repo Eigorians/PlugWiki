@@ -74,6 +74,12 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
             call.respondText(wiki.aiGuide(), ContentType("text", "markdown").withCharset(Charsets.UTF_8))
         }
 
+        get(PagePaths.CLIENT_DOWNLOAD) {
+            val source = DefaultPages.clientSource() ?: return@get call.respond(HttpStatusCode.NotFound)
+            call.response.headers.append(HttpHeaders.ContentDisposition, "attachment; filename=\"PlugWikiClient.java\"")
+            call.respondText(source, ContentType("text", "x-java-source").withCharset(Charsets.UTF_8))
+        }
+
         get(PagePaths.API_JAR_DOWNLOAD) {
             val jar = DefaultPages.apiJar() ?: return@get call.respond(HttpStatusCode.NotFound)
             call.response.headers.append(HttpHeaders.ContentDisposition, "attachment; filename=\"plugwiki-api.jar\"")

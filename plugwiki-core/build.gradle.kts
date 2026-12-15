@@ -41,6 +41,10 @@ tasks.processResources {
         into("plugwiki")
         rename { "plugwiki-api.jar" }
     }
+    // /download/PlugWikiClient.java で配る（各プラグインにコピーして使う送信用の 1 ファイル）
+    from(rootProject.file("plugwiki-client/src/main/java/com/eastcompany/eastsub/plugWiki/client/PlugWikiClient.java")) {
+        into("plugwiki")
+    }
 }
 
 tasks.test {

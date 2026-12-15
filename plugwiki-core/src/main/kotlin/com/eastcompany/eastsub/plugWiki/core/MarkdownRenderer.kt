@@ -35,6 +35,8 @@ class MarkdownRenderer(
     private val pageExists: (String) -> Boolean,
     /** `:名前:` の絵文字があるか（Minecraft の画像） */
     emojiExists: (String) -> Boolean = { false },
+    /** `#ls` に出すページ名の一覧（特別なページを除く） */
+    private val pagePaths: () -> List<String> = { emptyList() },
 ) {
 
     private val extensions = listOf(
@@ -64,6 +66,7 @@ class MarkdownRenderer(
     private class RenderState {
         val headingIds = IdentityHashMap<Heading, String>()
         val tocLists = IdentityHashMap<Node, Unit>()
+        val pageLists = IdentityHashMap<Node, Unit>()
     }
 
     private val state = ThreadLocal<RenderState>()
@@ -82,6 +85,7 @@ class MarkdownRenderer(
         val st = RenderState()
         val headings = mutableListOf<Heading>()
         val tocMarkers = mutableListOf<Paragraph>()
+        val lsMarkers = mutableListOf<Pair<Paragraph, String>>()
         doc.accept(object : AbstractVisitor() {
             override fun visit(heading: Heading) {
                 st.headingIds[heading] = "h${headings.size + 1}"
@@ -90,14 +94,27 @@ class MarkdownRenderer(
 
             override fun visit(paragraph: Paragraph) {
                 val text = paragraph.firstChild
-                if (text is Text && text.next == null && TOC_MARKER.matches(text.literal.trim())) tocMarkers += paragraph
-                else visitChildren(paragraph)
+                val marker = (text as? Text)?.takeIf { it.next == null }?.literal?.trim()
+                val ls = marker?.let { LS_MARKER.matchEntire(it) }
+                when {
+                    marker != null && TOC_MARKER.matches(marker) -> tocMarkers += paragraph
+                    ls != null -> lsMarkers += paragraph to ls.groupValues[1].trim()
+                    else -> visitChildren(paragraph)
+                }
             }
         })
         for (marker in tocMarkers) {
             val toc = buildToc(headings, st)
             marker.insertBefore(toc)
             marker.unlink()
+        }
+
+        if (lsMarkers.isNotEmpty()) {
+            val paths = pagePaths()
+            for ((marker, prefix) in lsMarkers) {
+                marker.insertBefore(buildPageList(paths, prefix, st))
+                marker.unlink()
+            }
         }
 
         state.set(st)
@@ -167,6 +184,43 @@ class MarkdownRenderer(
 
     private fun isRegionEnd(node: Node): Boolean = markerText(node)?.let { REGION_END.matches(it) } ?: false
 
+    /**
+     * `#ls` / `#ls(階層)`：ページ名の階層どおりの入れ子のリスト。
+     * 階層だけでページが無いもの（`サッカー/操作方法` はあるが `サッカー` は無い など）は文字で出す。
+     */
+    private fun buildPageList(paths: List<String>, prefix: String, st: RenderState): Node {
+        val base = PagePaths.normalize(prefix)?.takeIf { prefix.isNotEmpty() }
+        val existing = paths.toSet()
+        val targets = paths.filter { it != PagePaths.INDEX && (base == null || it.startsWith("$base/")) }.sorted()
+        if (targets.isEmpty()) return Paragraph().apply { appendChild(Text("（ページはまだありません）")) }
+
+        class TreeNode(val path: String) { val children = sortedMapOf<String, TreeNode>() }
+        val root = TreeNode(base.orEmpty())
+        for (p in targets) {
+            val rel = if (base == null) p else p.removePrefix("$base/")
+            var node = root
+            var acc = base
+            for (seg in rel.split('/')) {
+                acc = if (acc == null) seg else "$acc/$seg"
+                node = node.children.getOrPut(seg) { TreeNode(acc) }
+            }
+        }
+
+        fun list(node: TreeNode): BulletList = BulletList().apply {
+            isTight = true
+            for ((seg, child) in node.children) {
+                val label: Node = if (child.path in existing) {
+                    Link(PagePaths.urlPath(child.path), null).apply { appendChild(Text(seg)) }
+                } else Text(seg)
+                appendChild(ListItem().apply {
+                    appendChild(Paragraph().apply { appendChild(label) })
+                    if (child.children.isNotEmpty()) appendChild(list(child))
+                })
+            }
+        }
+        return list(root).also { st.pageLists[it] = Unit }
+    }
+
     /** 見出しの階層どおりに入れ子のリストを作る */
     private fun buildToc(headings: List<Heading>, st: RenderState): BulletList {
         val root = BulletList().apply { isTight = true }
@@ -196,7 +250,10 @@ class MarkdownRenderer(
             when (node) {
                 is Heading -> st?.headingIds?.get(node)?.let { attributes["id"] = it }
                 is Image -> if (node.destination.startsWith(EMOJI_PREFIX)) attributes["class"] = "mc-emoji"
-                is BulletList -> if (st?.tocLists?.containsKey(node) == true) attributes["class"] = "toc"
+                is BulletList -> when {
+                    st?.tocLists?.containsKey(node) == true -> attributes["class"] = "toc"
+                    st?.pageLists?.containsKey(node) == true -> attributes["class"] = "pagelist"
+                }
                 is Link -> linkAttributes(node, attributes)
                 else -> {}
             }
@@ -227,6 +284,7 @@ class MarkdownRenderer(
         private val REGION_START = Regex("""#region(?:\((.*)\))?""")
         private val REGION_END = Regex("""#endregion(?:\(\))?""")
         private val TOC_MARKER = Regex("""#contents(\(\))?""")
+        private val LS_MARKER = Regex("""#ls(?:\((.*)\))?""")
         private val TITLE_LINE = Regex("""^#\s+(.+?)\s*#*\s*$""")
         private val textRenderer = TextContentRenderer.builder().build()
 

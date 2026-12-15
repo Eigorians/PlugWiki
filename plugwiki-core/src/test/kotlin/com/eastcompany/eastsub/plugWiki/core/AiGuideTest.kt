@@ -31,17 +31,22 @@ class AiGuideTest {
         assertContains(body, "https://wiki.example.com/api/pages")
         assertContains(body, "- `ルール` … サーバールール")
         assertFalse(body.contains("secret-key"))
-        assertFalse(body.contains("{{"))
+        // 置き換え漏れが無い（{{root}} はプラグイン側で置き換える目印なので残る）
+        assertFalse(Regex("""\{\{(?!root}})""").containsMatchIn(body), body)
 
-        assertContains(body, "https://wiki.example.com/download/plugwiki-api.jar")
-        assertContains(body, "## プラグインに組み込む場合")
-        assertContains(body, "### 手順 1：連携のしかたを決める")
+        assertContains(body, "https://wiki.example.com/download/PlugWikiClient.java")
+        assertContains(body, "## プラグインに組み込む")
+        assertContains(body, "### 手順 1：Wiki に載せるものを決める")
         assertContains(body, "ページはいくつに分けますか？")
-        assertContains(body, "プラグインの変更履歴を Wiki に自動で載せますか？（おすすめ：載せる）")
-        assertContains(body, "## 変更履歴を自動で載せる場合")
-        assertContains(body, "https://wiki.example.com/api/emoji")
-        assertContains(body, "| :\${it.material.key.key}: \${it.name} |")
         assertContains(body, "管理者だけが使うコマンド・権限・設定手順も Wiki に載せますか？（おすすめ：載せない")
+        assertContains(body, "API キーは使わない・聞かない")
+        assertContains(body, "https://wiki.example.com/api/emoji")
+        assertFalse(body.contains("Authorization: Bearer"))
+
+        // 各プラグインにコピーする送信用のソースが配られている
+        val source = client.get("/download/PlugWikiClient.java")
+        assertContains(source.headers[HttpHeaders.ContentDisposition]!!, "PlugWikiClient.java")
+        assertContains(source.bodyAsText(), "public final class PlugWikiClient")
 
         // API の jar が配られていて、PlugWikiApi が入っている
         val jar = client.get("/download/plugwiki-api.jar")

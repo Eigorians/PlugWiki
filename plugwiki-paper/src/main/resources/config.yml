@@ -1,5 +1,16 @@
 # PlugWiki 設定
 
+# 動かし方
+#   server: このサーバーで Wiki を公開する（Wiki を置くサーバーは 1 台だけ）
+#   relay : 中継。同じサーバーのプラグインから受け取ったページを、メインの Wiki へ送る（Web サーバーは起動しない）
+#           ロビーやミニゲームなど、Wiki を置かないサーバーで使う。連携するプラグインはキーを知らなくてよい
+mode: server
+
+# 中継モードの送り先（メインの Wiki の public-url。例: https://wiki.example.com）
+relay-url: ""
+# メインに届かなかったとき、送り直す間隔（秒）
+relay-retry-seconds: 30
+
 # Web サーバー
 host: 0.0.0.0
 port: 8080
@@ -12,7 +23,8 @@ title: PlugWiki
 public-url: ""
 
 # HTTP API の書き込み用キー（Authorization: Bearer <キー>）
-# 空なら初回起動時に自動で作成される。他人に教えないこと
+# server: 空なら初回起動時に自動で作成される。他人に教えないこと
+# relay : メインの Wiki の api-key を書く
 api-key: ""
 
 # ページの保存先（プラグインフォルダからの相対パス）
