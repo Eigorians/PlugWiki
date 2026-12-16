@@ -10,9 +10,8 @@
 | `plugwiki-client` | 各プラグインにコピーして使う送信用の 1 ファイル（`PlugWikiClient.java`）。キー不要で、同じサーバーの PlugWiki に渡す |
 | `plugwiki-core` | Wiki 本体。Web サーバー（Ktor）、ページ保存、Markdown 描画、中継モード。Bukkit に依存しない |
 | `plugwiki-paper` | Paper プラグイン。core を起動してコマンドとサービスを登録する |
+| `plugwiki-velocity` | Velocity プラグイン。Paper 版と同じ config.yml で動き、コマンドは `/vwiki` |
 | `plugwiki-standalone` | マイクラなしで起動（見た目の確認用、独自サーバーへの移行用） |
-
-Velocity 版を作るときは `plugwiki-velocity` を足して、core の `PlugWikiCore` を起動するだけで済みます。
 
 ## ビルド
 
@@ -20,7 +19,10 @@ Velocity 版を作るときは `plugwiki-velocity` を足して、core の `Plug
 ./gradlew build
 ```
 
-できるファイル: `plugwiki-paper/build/libs/PlugWiki-<version>.jar`
+できるファイル:
+
+- Paper: `plugwiki-paper/build/libs/PlugWiki-<version>.jar`
+- Velocity: `plugwiki-velocity/build/libs/PlugWiki-Velocity-<version>.jar`（`plugins/plugwiki/config.yml` に設定ができる）
 
 見た目だけ確認したいとき（`run/standalone/pages` にデータを作成）:
 
@@ -70,6 +72,15 @@ wiki.putPage("ショップ", buildShopMarkdown()); // MyPlugin/ショップ。�
 ```
 
 `PlugWikiApi`（`plugwiki-api`）を ServicesManager から直接使うこともできますが、plugin.yml 形式のプラグインからはクラスが見えない場合があるので、通常は PlugWikiClient を使ってください。
+
+### Velocity のプラグインから使う
+
+PlugWikiClient は Paper 用なので、Velocity では `plugwiki-api` を `compileOnly` にして、velocity-plugin.json で `plugwiki` に依存し、PlugWiki のインスタンスを `PlugWikiApi` として使います。
+
+```kotlin
+val wiki = proxy.pluginManager.getPlugin("plugwiki").get().instance.get() as PlugWikiApi
+wiki.putPage("MyPlugin/ネットワーク", markdown)
+```
 
 ### 中継モード（Wiki を置かないサーバー）
 
@@ -123,6 +134,8 @@ Windows の curl は、コマンドラインに直接書いた日本語を Shift
 | `/plugwiki`（`/wiki`） | 誰でも | Wiki の URL をクリックできる形で表示 |
 | `/plugwiki status` | `plugwiki.admin` | 起動状態とページ数 |
 | `/plugwiki reload` | `plugwiki.admin` | config.yml を読み直して再起動 |
+
+Velocity 版では、バックエンドの Paper 版と区別するために `/vwiki`、`/vwiki status`、`/vwiki reload` です（権限は同じ `plugwiki.admin`）。
 
 ## 公開するとき
 

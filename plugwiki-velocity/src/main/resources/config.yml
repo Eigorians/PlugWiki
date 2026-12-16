@@ -1,0 +1,54 @@
+# PlugWiki 設定
+
+# 動かし方
+#   server: このサーバーで Wiki を公開する（Wiki を置くサーバーは 1 台だけ）
+#   relay : 中継。このプロキシのプラグインから受け取ったページを、メインの Wiki へ送る（Web サーバーは起動しない）
+#           Wiki を別のサーバーに置くときに使う。連携するプラグインはキーを知らなくてよい
+mode: server
+
+# 中継モードの送り先（メインの Wiki の public-url。例: https://wiki.example.com）
+relay-url: ""
+# メインに届かなかったとき、送り直す間隔（秒）
+relay-retry-seconds: 30
+
+# Web サーバー
+host: 0.0.0.0
+port: 8080
+
+# サイトのタイトル（ヘッダーに表示）
+title: PlugWiki
+
+# 外部から見た URL（例: https://wiki.example.com）。ゲーム内に表示するリンクや API の返す URL に使う
+# 空なら http://localhost:<port>
+public-url: ""
+
+# HTTP API の書き込み用キー（Authorization: Bearer <キー>）
+# server: 空なら初回起動時に自動で作成される。他人に教えないこと
+# relay : メインの Wiki の api-key を書く
+api-key: ""
+
+# ページの保存先（プラグインフォルダからの相対パス）
+pages-dir: pages
+
+# 画像の保存先（プラグインフォルダからの相対パス）と、1 枚あたりの上限（MB）
+files-dir: files
+max-image-size-mb: 5
+
+# Markdown の中に書いた HTML をそのまま出すか（信頼できる人しか書かないなら true でもよい）
+allow-html: false
+
+# 右メニューの「最近更新されたページ」の件数
+recent-count: 10
+
+# atwiki の記事メニューを定期的に取り込んで _menu.md に書き込む（空なら取り込まない）
+# メニュー用のページ（例: https://w.atwiki.jp/xxx/pages/2.html）か、メニューが表示されている普通のページの URL
+# 有効にすると _menu.md は取り込んだ内容で上書きされる
+atwiki-menu-url: ""
+# 取り込む間隔（分）
+atwiki-menu-interval-minutes: 5
+
+# Minecraft のアイテム・ブロックの画像を絵文字（:diamond: など）に使うか
+# 初回だけ Mojang の公式配布元から画像を取得します（裏で行うので起動は遅くなりません）
+mc-emoji: true
+# 画像のバージョン（例: 26.3）。空なら最新のリリース
+minecraft-version: ""

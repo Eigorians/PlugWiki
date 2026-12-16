@@ -1,0 +1,149 @@
+package com.eastcompany.eastsub.plugWiki.velocity
+
+import com.eastcompany.eastsub.plugWiki.api.PageInfo
+import com.eastcompany.eastsub.plugWiki.api.PlugWikiApi
+import com.eastcompany.eastsub.plugWiki.core.PlugWikiNode
+import com.eastcompany.eastsub.plugWiki.core.WikiConfig
+import com.google.inject.Inject
+import com.velocitypowered.api.event.Subscribe
+import com.velocitypowered.api.event.proxy.ProxyInitializeEvent
+import com.velocitypowered.api.event.proxy.ProxyShutdownEvent
+import com.velocitypowered.api.plugin.annotation.DataDirectory
+import com.velocitypowered.api.proxy.ProxyServer
+import org.slf4j.Logger
+import org.yaml.snakeyaml.Yaml
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.SecureRandom
+import java.util.Base64
+
+/**
+ * Velocity 版。Paper 版と同じ config.yml で、同じ Wiki（または中継）を動かす。
+ *
+ * 同じプロキシの他プラグインからは、velocity-plugin.json で plugwiki に依存し、plugwiki-api だけを compileOnly にして
+ * `proxy.pluginManager.getPlugin("plugwiki").get().instance.get() as PlugWikiApi` で使える（中継モードでも同じ）。
+ */
+class PlugWikiVelocity @Inject constructor(
+    private val proxy: ProxyServer,
+    private val logger: Logger,
+    @param:DataDirectory private val dataDir: Path,
+) : PlugWikiApi {
+
+    lateinit var wiki: PlugWikiNode
+        private set
+
+    private val configFile: Path get() = dataDir.resolve("config.yml")
+
+    @Subscribe
+    fun onInitialize(event: ProxyInitializeEvent) {
+        saveDefaultConfig()
+        wiki = PlugWikiNode(loadWikiConfig(), logger)
+        withPluginClassLoader { wiki.start() }
+
+        val commands = proxy.commandManager
+        commands.register(
+            commands.metaBuilder("vwiki").plugin(this).build(),
+            PlugWikiCommand(this),
+        )
+    }
+
+    // 他プラグイン向け: そのまま Wiki（または中継）に渡す
+    override fun getPage(path: String): String? = wiki.getPage(path)
+    override fun putPage(path: String, markdown: String) = wiki.putPage(path, markdown)
+    override fun deletePage(path: String): Boolean = wiki.deletePage(path)
+    override fun listPages(): List<PageInfo> = wiki.listPages()
+    override fun pageUrl(path: String): String = wiki.pageUrl(path)
+    override fun putFile(path: String, data: ByteArray) = wiki.putFile(path, data)
+    override fun deleteFile(path: String): Boolean = wiki.deleteFile(path)
+    override fun listFiles(): List<String> = wiki.listFiles()
+    override fun fileUrl(path: String): String = wiki.fileUrl(path)
+
+    @Subscribe
+    fun onShutdown(event: ProxyShutdownEvent) {
+        if (::wiki.isInitialized) withPluginClassLoader { wiki.stop() }
+        PlugWikiNode.releaseThreads()
+    }
+
+    /** config.yml を読み直して Web サーバーを再起動する（重いので非同期で） */
+    fun reloadWiki(done: () -> Unit) {
+        val newConfig = loadWikiConfig()
+        proxy.scheduler.buildTask(this, Runnable {
+            withPluginClassLoader { wiki.reconfigure(newConfig) }
+            done()
+        }).schedule()
+    }
+
+    private fun saveDefaultConfig() {
+        if (Files.exists(configFile)) return
+        Files.createDirectories(dataDir)
+        javaClass.getResourceAsStream("/config.yml")!!.use { Files.copy(it, configFile) }
+    }
+
+    private fun loadWikiConfig(): WikiConfig {
+        val c: Map<String, Any?> = Files.newBufferedReader(configFile).use { Yaml().load(it) } ?: emptyMap()
+        fun str(key: String, def: String = "") = c[key]?.toString()?.trim() ?: def
+        fun int(key: String, def: Int) = (c[key] as? Number)?.toInt() ?: str(key).toIntOrNull() ?: def
+        fun long(key: String, def: Long) = (c[key] as? Number)?.toLong() ?: str(key).toLongOrNull() ?: def
+        fun bool(key: String, def: Boolean) = c[key] as? Boolean ?: str(key).toBooleanStrictOrNull() ?: def
+
+        val mode = when (str("mode", "server").lowercase()) {
+            "relay" -> WikiConfig.Mode.RELAY
+            else -> WikiConfig.Mode.SERVER
+        }
+        var apiKey = str("api-key")
+        if (mode == WikiConfig.Mode.RELAY && apiKey.isEmpty()) {
+            logger.error("中継モードには、メインの Wiki の api-key を config.yml に設定してください")
+        } else if (apiKey.isEmpty()) {
+            apiKey = generateApiKey()
+            saveApiKey(apiKey)
+            logger.info("API キーを作成して config.yml に保存しました")
+        }
+        return WikiConfig(
+            mode = mode,
+            relayUrl = str("relay-url"),
+            relayRetrySeconds = long("relay-retry-seconds", 30),
+            pagesDir = dataDir.resolve(str("pages-dir", "pages")),
+            filesDir = dataDir.resolve(str("files-dir", "files")),
+            maxFileMb = int("max-image-size-mb", 5),
+            mcEmoji = bool("mc-emoji", true),
+            // プロキシにはマイクラのバージョンがないので、空なら最新のリリース
+            minecraftVersion = str("minecraft-version"),
+            texturesDir = dataDir.resolve("textures"),
+            // /download/PlugWiki.jar はテストサーバー用の Paper 版なので、Velocity 版の jar は配らない（GitHub を案内する）
+            pluginJar = null,
+            apiKey = apiKey,
+            host = str("host", "0.0.0.0"),
+            port = int("port", 8080),
+            title = str("title", "PlugWiki"),
+            publicUrl = str("public-url"),
+            allowHtml = bool("allow-html", false),
+            recentCount = int("recent-count", 10),
+            atwikiMenuUrl = str("atwiki-menu-url"),
+            atwikiMenuIntervalMinutes = long("atwiki-menu-interval-minutes", 5),
+        )
+    }
+
+    /** コメントを残したまま api-key の行だけ書き換える */
+    private fun saveApiKey(key: String) {
+        val lines = Files.readAllLines(configFile)
+        val i = lines.indexOfFirst { it.startsWith("api-key:") }
+        if (i >= 0) lines[i] = "api-key: \"$key\"" else lines += "api-key: \"$key\""
+        Files.write(configFile, lines)
+    }
+
+    /** Paper 版と同じく、Web サーバーの起動・停止は使い捨てのスレッドで（プラグインのクラスローダーを使わせる） */
+    private fun <T> withPluginClassLoader(block: () -> T): T {
+        var result: Result<T>? = null
+        val t = Thread({ result = runCatching(block) }, "PlugWiki-lifecycle")
+        t.contextClassLoader = javaClass.classLoader
+        t.isDaemon = true
+        t.start()
+        t.join()
+        return result!!.getOrThrow()
+    }
+
+    private fun generateApiKey(): String {
+        val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    }
+}

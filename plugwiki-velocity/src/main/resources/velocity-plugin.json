@@ -1,0 +1,10 @@
+{
+  "id": "plugwiki",
+  "name": "PlugWiki",
+  "version": "${version}",
+  "description": "プラグインから API でページを作れる atwiki 風 Wiki",
+  "url": "https://github.com/Eigorians/PlugWiki",
+  "authors": [],
+  "dependencies": [],
+  "main": "com.eastcompany.eastsub.plugWiki.velocity.PlugWikiVelocity"
+}
