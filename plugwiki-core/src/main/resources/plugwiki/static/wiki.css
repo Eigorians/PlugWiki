@@ -84,8 +84,7 @@ a:hover { text-decoration: underline; }
 #container {
   display: flex;
   align-items: flex-start;
-  max-width: 1400px;
-  margin: 0 auto;
+  /* atwiki と同じく画面の幅いっぱいに使う（中央寄せにしない） */
 }
 #left-column { order: 1; width: 300px; flex-shrink: 0; margin-left: 12px; }
 #main-column { order: 2; flex: 1; min-width: 0; margin: 0 12px; }
@@ -187,9 +186,11 @@ a:hover { text-decoration: underline; }
   color: var(--dark);
   border-bottom: 1px solid var(--line);
   border-left: 2px solid var(--accent);
-  font-size: 15px;
-  margin: 12px 0 6px;
-  padding: 4px 8px;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.4;
+  margin: 16px 0 10px;
+  padding: 6px 10px;
 }
 #menubar ul, #submenu ul { list-style: none; margin: 0 0 4px; padding-left: 4px; }
 #menubar ul ul, #submenu ul ul { padding-left: 1em; }
