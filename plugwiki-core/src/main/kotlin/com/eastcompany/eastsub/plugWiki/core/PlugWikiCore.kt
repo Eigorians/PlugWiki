@@ -27,6 +27,15 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     /** ページの中身と編集記録を一緒に書き換えるための鍵 */
     private val writeLock = Any()
 
+    /**
+     * このサーバーのプラグインが書いたページ。中継サーバーから同じページが届いても、こちらを優先する。
+     * 覚えるのは起動している間だけ（プラグインを外して再起動すれば、また中継から書ける）。/plugwiki reload では消さない
+     */
+    private val localPluginPages: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /** 中継の書き込みを見送ったことをログに出したページ（同じページで何度も出さない） */
+    private val loggedRelaySkips: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     @Volatile
     private var renderer = newRenderer(config)
 
@@ -139,10 +148,23 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         write(path, markdown, Source.RESOURCE, null)
     }
 
-    override fun deletePage(path: String): Boolean = PagePaths.normalize(path)?.let { p ->
+    override fun deletePage(path: String): Boolean = deletePage(path, relay = false)
+
+    /** @param relay 中継サーバーのプラグインからの削除（このサーバーのプラグインが書いたページは消さない） */
+    internal fun deletePage(path: String, relay: Boolean): Boolean = PagePaths.normalize(path)?.let { p ->
+        if (relay && p in localPluginPages) return@let skipRelay(p)
+        if (!relay) localPluginPages.remove(p)
         synchronized(writeLock) { store.delete(p).also { if (it) metas.remove(p) } }
             .also { if (it) afterChange(p) }
     } ?: false
+
+    /** 中継から届いた書き込みを、このサーバーのプラグインを優先して見送る */
+    private fun skipRelay(path: String): Boolean {
+        if (loggedRelaySkips.add(path)) {
+            log.info("「{}」はこのサーバーのプラグインが書いているので、中継サーバーから届いた内容は反映しません", path)
+        }
+        return false
+    }
 
     override fun listPages(): List<PageInfo> =
         store.list()
@@ -220,7 +242,7 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     // ---- 編集記録 ----
 
     /** 書き込んだか、人の編集を優先して書き込まなかったか */
-    enum class WriteResult { WRITTEN, UNCHANGED, KEPT_HUMAN_EDIT }
+    enum class WriteResult { WRITTEN, UNCHANGED, KEPT_HUMAN_EDIT, KEPT_LOCAL_PLUGIN }
 
     /**
      * ページを書き込み、誰が書いたかを記録する。
@@ -228,9 +250,20 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
      * - RESOURCE: 人の編集があれば書き込まず、新しい内容を [PageMeta.pluginPending] に取っておく。
      *   人の編集と同じ中身が届いたら「取り込まれた」とみなし、また普通に更新する
      * - HUMAN: 書き込み、プラグインの説明ページなら人の編集として記録する
+     *
+     * @param relay 中継サーバーのプラグインから届いた書き込み。このサーバーのプラグインが書いたページなら書き込まない
      */
-    internal fun write(path: String, text: String, source: Source, by: String?, now: Instant = Instant.now()): WriteResult =
-        writeNow(path, text, source, by, now).also { if (it == WriteResult.WRITTEN) afterChange(PagePaths.require(path)) }
+    internal fun write(path: String, text: String, source: Source, by: String?, now: Instant = Instant.now(), relay: Boolean = false): WriteResult {
+        val p = PagePaths.require(path)
+        if (source != Source.HUMAN) {
+            if (relay && p in localPluginPages) {
+                skipRelay(p)
+                return WriteResult.KEPT_LOCAL_PLUGIN
+            }
+            if (!relay) localPluginPages += p
+        }
+        return writeNow(p, text, source, by, now).also { if (it == WriteResult.WRITTEN) afterChange(p) }
+    }
 
     private fun writeNow(path: String, text: String, source: Source, by: String?, now: Instant): WriteResult {
         val p = PagePaths.require(path)

@@ -264,7 +264,7 @@ class RelayWiki(
             .header("Content-Type", "text/markdown; charset=utf-8")
             .header(SOURCE_HEADER, op.source.id)
             .PUT(HttpRequest.BodyPublishers.ofString(op.text, Charsets.UTF_8)).build()
-        is Op.DeletePage -> write("/api/pages/" + PagePaths.encodePath(op.path)).DELETE().build()
+        is Op.DeletePage -> write("/api/pages/" + PagePaths.encodePath(op.path)).header(SOURCE_HEADER, "plugin").DELETE().build()
         is Op.PutFile -> write("/api/files/" + PagePaths.encodePath(op.path))
             .header("Content-Type", FileStore.typeOf(op.path)!!.contentType)
             .PUT(HttpRequest.BodyPublishers.ofByteArray(op.data)).build()
@@ -287,7 +287,10 @@ class RelayWiki(
     internal companion object {
         const val USER_AGENT = "PlugWiki/1.0 (relay)"
 
-        /** 中継から送るページが、説明ページ（resource）か自動更新（live）か */
+        /**
+         * 中継から送るページが、説明ページ（resource）か自動更新（live）か（削除は plugin）。
+         * メインはこの印で中継からの書き込みと見分け、メインのプラグインが書いたページを優先する
+         */
         const val SOURCE_HEADER = "X-PlugWiki-Source"
     }
 }

@@ -377,11 +377,15 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
                     Source.LIVE.id -> Source.LIVE
                     else -> Source.HUMAN
                 }
-                val result = wiki.write(path, bytes.toString(call.request.contentCharset() ?: Charsets.UTF_8), source, if (source == Source.HUMAN) "API" else null)
+                val result = wiki.write(
+                    path, bytes.toString(call.request.contentCharset() ?: Charsets.UTF_8), source,
+                    if (source == Source.HUMAN) "API" else null, relay = source != Source.HUMAN,
+                )
                 call.response.headers.append(HttpHeaders.Location, wiki.pageUrl(path))
                 call.respond(
                     when {
                         result == PlugWikiCore.WriteResult.KEPT_HUMAN_EDIT -> HttpStatusCode.Accepted
+                        result == PlugWikiCore.WriteResult.KEPT_LOCAL_PLUGIN -> HttpStatusCode.Accepted
                         created -> HttpStatusCode.Created
                         else -> HttpStatusCode.NoContent
                     },
@@ -391,7 +395,9 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
             delete("{path...}") {
                 if (!call.authorized(wiki)) return@delete call.respond(HttpStatusCode.Unauthorized)
                 val path = call.pagePathOrNull() ?: return@delete call.respond(HttpStatusCode.BadRequest, "不正なページ名です")
-                call.respond(if (wiki.deletePage(path)) HttpStatusCode.NoContent else HttpStatusCode.NotFound)
+                // 中継サーバーのプラグインからの削除には印が付いている
+                val relay = call.request.header(RelayWiki.SOURCE_HEADER) != null
+                call.respond(if (wiki.deletePage(path, relay)) HttpStatusCode.NoContent else HttpStatusCode.NotFound)
             }
         }
     }
