@@ -325,6 +325,11 @@ img.mc-emoji, .wiki-body img.mc-emoji {
 pre.diff { white-space: pre-wrap; word-break: break-all; font-size: 13px; line-height: 1.5; max-height: 480px; overflow: auto; }
 pre.diff .del { background: #ffe5e5; color: #a11; display: block; }
 pre.diff .ins { background: #e3f7e3; color: #176317; display: block; }
+/* ---- 部品（#part）：プラグインが自動で更新する部分 ---- */
+.wiki-part { position: relative; border: 1px dashed #b9cdec; border-radius: 4px; padding: 18px 10px 4px; margin: 12px 0; }
+.wiki-part-label { position: absolute; top: -9px; right: 8px; background: #fff; color: #2459a6; font-size: 11px; padding: 0 6px; border-radius: 8px; border: 1px solid #b9cdec; line-height: 16px; }
+.wiki-part.missing { border-color: #e0b4b4; color: #a33; }
+.wiki-part.missing .wiki-part-label { color: #a33; border-color: #e0b4b4; }
 .badge { padding: 1px 8px; border-radius: 10px; background: #eee; color: #555; }
 .badge.live { background: #e6f0ff; color: #2459a6; }
 .badge.human { background: #fff1db; color: #9a5b00; }
@@ -361,6 +366,8 @@ a.ai-button::before { content: "🤖 "; }
 .ctx-menu button:hover:not(:disabled) { background: #f0f0f0; }
 .ctx-menu button:disabled { color: #aaa; cursor: default; }
 .ctx-menu hr { border: none; border-top: 1px solid #eee; margin: 4px 0; }
+.ctx-menu .ctx-title { padding: 4px 16px; font-size: 12px; color: #888; }
+.ctx-menu .ctx-swatch { display: inline-block; width: 14px; height: 14px; border: 1px solid #ccc; border-radius: 3px; margin-right: 8px; vertical-align: -2px; }
 #image-picker { width: min(760px, 94vw); max-height: 84vh; border: 1px solid #ccc; border-radius: 6px; padding: 12px 16px; }
 #image-picker::backdrop { background: rgba(0,0,0,.4); }
 .picker-head { display: flex; justify-content: space-between; align-items: center; font-size: 16px; }

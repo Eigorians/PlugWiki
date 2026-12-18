@@ -52,8 +52,28 @@ object PagePaths {
     fun require(raw: String): String =
         normalize(raw) ?: throw IllegalArgumentException("不正なページ名です: $raw")
 
-    /** `_` で始まる特別なページか */
-    fun isSpecial(path: String): Boolean = path.substringAfterLast('/').startsWith('_')
+    /** `_` で始まる特別なページか（`Shop/_parts/在庫` のように、途中の階層が `_` で始まるものも含む） */
+    fun isSpecial(path: String): Boolean = path.split('/').any { it.startsWith('_') }
+
+    /** 部品を置く階層の名前（`<階層>/_parts/<部品名>`） */
+    const val PARTS_DIR = "_parts"
+
+    /** 部品のページか */
+    fun isPart(path: String): Boolean = path.split('/').let { s -> s.size >= 2 && s[s.size - 2] == PARTS_DIR }
+
+    /**
+     * `#part(名前)` の部品を探す順番。
+     * - `名前` だけ → このページ、その親、… の `_parts/名前`（近いものが先）
+     * - `階層/名前` → `階層/_parts/名前` だけ
+     */
+    fun partCandidates(pagePath: String?, ref: String): List<String> {
+        val r = normalize(ref) ?: return emptyList()
+        if ('/' in r) return listOfNotNull(normalize(r.substringBeforeLast('/') + "/$PARTS_DIR/" + r.substringAfterLast('/')))
+        val segs = pagePath?.let(::normalize)?.takeUnless { it == INDEX }?.split('/').orEmpty()
+        return (segs.size downTo 0).mapNotNull { n ->
+            normalize((segs.take(n) + PARTS_DIR + r).joinToString("/"))
+        }
+    }
 
     /** ページの URL パス（/pages/...）。トップページは / */
     fun urlPath(path: String): String =

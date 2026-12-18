@@ -12,7 +12,7 @@
     fetch("/api/preview", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ text: ta.value })
+      body: new URLSearchParams({ text: ta.value, path: pv.getAttribute("data-path") || "" })
     }).then(function (r) { return r.ok ? r.text() : Promise.reject(r.status); })
       .then(function (html) {
         if (my !== seq) return;
@@ -184,6 +184,155 @@
     b.addEventListener("click", openPicker);
   });
 
+  // ---- 見出しと表を入れる ----
+  // カーソルのある行（選んでいれば、その中の空でない行すべて）を見出しにする。同じ大きさの見出しなら普通の行に戻す
+  function heading(level) {
+    var v = ta.value, s = ta.selectionStart, e = ta.selectionEnd;
+    var ls = v.lastIndexOf("\n", s - 1) + 1;
+    var le = v.indexOf("\n", e > s && v[e - 1] === "\n" ? e - 1 : e);
+    if (le < 0) le = v.length;
+    var marks = new Array(level + 1).join("#");
+    var lines = v.slice(ls, le).split("\n");
+    if (lines.length === 1 && lines[0].trim() === "") {
+      replaceRange(ls, le, marks + " 見出し");
+      ta.setSelectionRange(ls + level + 1, ls + level + 4);
+      return;
+    }
+    var same = lines.every(function (l) { return l.trim() === "" || new RegExp("^#{" + level + "}\\s").test(l); });
+    var out = lines.map(function (l) {
+      if (l.trim() === "") return l;
+      var body = l.replace(/^#{1,6}\s+/, "");
+      return same ? body : marks + " " + body;
+    }).join("\n");
+    replaceRange(ls, le, out);
+    ta.setSelectionRange(ls + out.length, ls + out.length);
+  }
+
+  // 表のひな形を入れる。表計算ソフトからコピーした範囲（タブ区切り）を選んでいれば、それを表にする
+  function table() {
+    var v = ta.value, s = ta.selectionStart, e = ta.selectionEnd;
+    var sel = v.slice(s, e).replace(/\n+$/, "");
+    var rows;
+    if (sel.indexOf("\t") >= 0) {
+      rows = sel.split("\n").map(function (l) { return l.split("\t").map(function (c) { return c.trim().replace(/\|/g, "\\|"); }); });
+    } else {
+      rows = [["見出し1", "見出し2", "見出し3"], ["内容", "内容", "内容"], ["内容", "内容", "内容"]];
+    }
+    var cols = Math.max.apply(null, rows.map(function (r) { return r.length; }));
+    function line(r) {
+      var c = [];
+      for (var i = 0; i < cols; i++) c.push(r[i] === undefined || r[i] === "" ? " " : r[i]);
+      return "| " + c.join(" | ") + " |";
+    }
+    var sep = "|" + new Array(cols + 1).join(":--|");
+    var text = [line(rows[0]), sep].concat(rows.slice(1).map(line)).join("\n");
+    // 表の前後は空行にする（前の段落につながると表にならない）
+    var before = v.slice(0, s), after = v.slice(e);
+    var pre = before === "" || /\n\n$/.test(before) ? "" : (/\n$/.test(before) ? "\n" : "\n\n");
+    var post = after === "" || /^\n\n/.test(after) ? "" : (/^\n/.test(after) ? "\n" : "\n\n");
+    replaceRange(s, e, pre + text + post);
+    if (sel.indexOf("\t") < 0) {
+      var first = s + pre.length + 2;
+      ta.setSelectionRange(first, first + 4);
+    }
+  }
+
+  // ---- 色（&color(色){文字}、表のマスは BGCOLOR(色): / COLOR(色):） ----
+  var TEXT_COLORS = [["赤", "red"], ["青", "blue"], ["緑", "green"], ["オレンジ", "darkorange"], ["紫", "purple"], ["灰", "gray"]];
+  var BG_COLORS = [["赤", "#ffe0e0"], ["黄", "#fff3c4"], ["緑", "#e0f2e0"], ["青", "#dde8ff"], ["紫", "#efe0ff"], ["灰", "#eeeeee"]];
+  var COLOR_SPAN = /&color\([^(){}]*\)\{([^{}]*)\}/g;
+
+  // 選んだ文字に色を付ける。color が null なら、カーソルのある &color(..){..} を外す
+  function textColor(color) {
+    var v = ta.value, s = ta.selectionStart, e = ta.selectionEnd;
+    // カーソル（選んだ範囲）を含む &color(..){..} があれば、それを置き換える
+    var ls = v.lastIndexOf("\n", s - 1) + 1, le = v.indexOf("\n", s); if (le < 0) le = v.length;
+    var line = v.slice(ls, le), m, hit = null;
+    COLOR_SPAN.lastIndex = 0;
+    while ((m = COLOR_SPAN.exec(line))) {
+      if (ls + m.index <= s && e <= ls + m.index + m[0].length) { hit = m; break; }
+    }
+    if (hit) {
+      var a = ls + hit.index, inner = hit[1];
+      var rep = color ? "&color(" + color + "){" + inner + "}" : inner;
+      replaceRange(a, a + hit[0].length, rep);
+      ta.setSelectionRange(a + rep.length - (color ? inner.length + 1 : inner.length), a + rep.length - (color ? 1 : 0));
+      return;
+    }
+    if (!color) return;
+    var sel = v.slice(s, e) || "文字";
+    var head = "&color(" + color + "){";
+    replaceRange(s, e, head + sel + "}");
+    ta.setSelectionRange(s + head.length, s + head.length + sel.length);
+  }
+
+  // カーソルのある行が表の行なら、その行のマスの区切りを返す
+  function tableRow() {
+    var v = ta.value, s = ta.selectionStart;
+    var ls = v.lastIndexOf("\n", s - 1) + 1, le = v.indexOf("\n", s); if (le < 0) le = v.length;
+    var line = v.slice(ls, le);
+    if (!/^\s*\|/.test(line) || /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(line)) return null;
+    var bars = [];
+    for (var i = 0; i < line.length; i++) if (line[i] === "|" && line[i - 1] !== "\\") bars.push(i);
+    if (bars.length < 2) return null;
+    var cells = [];
+    for (var k = 0; k + 1 < bars.length; k++) cells.push({ from: bars[k] + 1, to: bars[k + 1] });
+    var col = -1;
+    for (var c = 0; c < cells.length; c++) if (s - ls >= cells[c].from && s - ls <= cells[c].to) col = c;
+    return { ls: ls, le: le, line: line, cells: cells, col: col };
+  }
+
+  // マスの先頭の BGCOLOR(..): / COLOR(..): を付け替える（color が null なら外す）
+  function setCellColor(text, key, color) {
+    var t = text.trim();
+    var re = new RegExp("^(BGCOLOR|COLOR)\\([^()]*\\):", "i"), pre = [], m2;
+    while ((m2 = re.exec(t))) { pre.push(m2[0]); t = t.slice(m2[0].length); }
+    pre = pre.filter(function (p) { return p.toUpperCase().indexOf(key + "(") !== 0; });
+    if (color) pre.unshift(key + "(" + color + "):");
+    return " " + pre.join("") + t.trim() + " ";
+  }
+
+  function cellColor(key, color, wholeRow) {
+    var row = tableRow(); if (!row) return;
+    var line = row.line, out = "", last = 0;
+    row.cells.forEach(function (c, i) {
+      out += line.slice(last, c.from);
+      var t = line.slice(c.from, c.to);
+      out += wholeRow || i === row.col ? setCellColor(t, key, color) : t;
+      last = c.to;
+    });
+    out += line.slice(last);
+    replaceRange(row.ls, row.le, out);
+    var pos = row.ls + out.length;
+    ta.setSelectionRange(pos, pos);
+  }
+
+  // メニューの中身を色の一覧に入れ替える
+  function palette(title, colors, pick, isBg) {
+    menu.textContent = "";
+    var h = document.createElement("div");
+    h.className = "ctx-title";
+    h.textContent = title;
+    menu.appendChild(h);
+    colors.forEach(function (c) {
+      var b = document.createElement("button");
+      b.type = "button";
+      var sw = document.createElement("span");
+      sw.className = "ctx-swatch";
+      sw.style.background = c[1];
+      b.appendChild(sw);
+      var label = document.createElement("span");
+      label.textContent = c[0];
+      if (!isBg) label.style.color = c[1];
+      b.appendChild(label);
+      b.addEventListener("mousedown", function (e) { e.preventDefault(); });
+      b.addEventListener("click", function () { hideMenu(); pick(c[1]); });
+      menu.appendChild(b);
+    });
+    menu.appendChild(document.createElement("hr"));
+    item("色を消す", function () { pick(null); });
+  }
+
   // ---- 右クリックメニュー（Shift を押しながら右クリックで、いつものメニュー） ----
   var menu = document.createElement("div");
   menu.className = "ctx-menu";
@@ -202,12 +351,34 @@
 
   function hideMenu() { menu.style.display = "none"; }
 
+  // 押してもメニューを閉じず、中身を入れ替える項目
+  function subItem(label, fn) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.textContent = label;
+    b.addEventListener("mousedown", function (e) { e.preventDefault(); });
+    b.addEventListener("click", function (e) { e.stopPropagation(); fn(); });
+    menu.appendChild(b);
+  }
+
   ta.addEventListener("contextmenu", function (e) {
     if (e.shiftKey) return;
     e.preventDefault();
     var hasSel = ta.selectionStart !== ta.selectionEnd;
     menu.textContent = "";
     item("🖼 画像を貼る", openPicker);
+    menu.appendChild(document.createElement("hr"));
+    item("大見出し（##）", function () { heading(2); });
+    item("中見出し（###）", function () { heading(3); });
+    item("小見出し（####）", function () { heading(4); });
+    item(ta.value.slice(ta.selectionStart, ta.selectionEnd).indexOf("\t") >= 0 ? "▦ 選んだ範囲を表にする" : "▦ 表", table);
+    menu.appendChild(document.createElement("hr"));
+    subItem("🎨 文字の色 ▸", function () { palette("文字の色", TEXT_COLORS, textColor, false); });
+    if (tableRow()) {
+      subItem("🎨 マスの背景色 ▸", function () { palette("マスの背景色", BG_COLORS, function (c) { cellColor("BGCOLOR", c, false); }, true); });
+      subItem("🎨 行の背景色 ▸", function () { palette("行の背景色", BG_COLORS, function (c) { cellColor("BGCOLOR", c, true); }, true); });
+      subItem("🎨 行の文字の色 ▸", function () { palette("行の文字の色", TEXT_COLORS, function (c) { cellColor("COLOR", c, true); }, false); });
+    }
     var hr = document.createElement("hr");
     menu.appendChild(hr);
     item("切り取り", function () { ta.focus(); document.execCommand("cut"); }, hasSel);

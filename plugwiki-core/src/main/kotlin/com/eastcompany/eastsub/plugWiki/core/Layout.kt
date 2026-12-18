@@ -271,6 +271,24 @@ internal suspend fun ApplicationCall.respondPageList(wiki: PlugWikiCore) {
                     }
                 }
             }
+            val unused = wiki.unusedParts()
+            if (unused.isNotEmpty()) {
+                h2 { +"どのページでも使っていない部品" }
+                p("note") {
+                    +"プラグインが送った部品のうち、どのページにも "
+                    code { +"#part(名前)" }
+                    +" が書かれていないものです。使うなら、ページの好きな場所に書き足してください。"
+                }
+                ul {
+                    unused.forEach { path ->
+                        li {
+                            a(href = PagePaths.urlPath(path)) { +path }
+                            +" … "
+                            code { +"#part(${path.substringBefore("/${PagePaths.PARTS_DIR}/")}/${path.substringAfterLast('/')})" }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -399,7 +417,7 @@ internal suspend fun ApplicationCall.respondEditor(
                         name = "text"
                         +(text ?: current ?: "# $path\n\n")
                     }
-                    div("editor-preview wiki-body") { id = "editor-preview" }
+                    div("editor-preview wiki-body") { id = "editor-preview"; attributes["data-path"] = path }
                 }
                 p { button(classes = "editor-save") { +"下書きを保存" } }
             }
@@ -429,7 +447,7 @@ internal suspend fun ApplicationCall.respondEditor(
 
 /** 下書きを保存した後の画面。反映のコマンドとプレビュー */
 internal suspend fun ApplicationCall.respondDraftSaved(wiki: PlugWikiCore, draft: DraftStore.Draft) {
-    val preview = wiki.renderText(draft.text)
+    val preview = wiki.renderText(draft.text, draft.path)
     respondWiki(wiki, "下書きを保存しました", editCrumbs(wiki, draft.path, "下書き")) {
         pageInfo(wiki.config.title, "下書きを保存しました", null)
         div("wiki-body") {
@@ -510,7 +528,7 @@ internal suspend fun ApplicationCall.respondRevision(wiki: PlugWikiCore, path: S
     val current = wiki.getPage(path)
     val isCurrent = current != null && PageMetaStore.hash(current) == RevisionStore.hashOf(revId)
     val reason = wiki.notEditableReason(path)
-    val preview = wiki.renderText(text)
+    val preview = wiki.renderText(text, path)
     respondWiki(wiki, "$path の前の版", editCrumbs(wiki, path, "前の版")) {
         pageInfo(wiki.config.title, "$path の前の版", null)
         div("wiki-body") {

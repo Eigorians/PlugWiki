@@ -1,0 +1,65 @@
+package com.eastcompany.eastsub.plugWiki.core
+
+/**
+ * 部品：プラグインが用意して最新に保つ、Web では編集できない本文のかたまり（表・インベントリの絵・画像など）。
+ *
+ * - プラグインは `<階層>/_parts/<部品名>` のページとして送る（`_` を含むので一覧に出ず、Web では編集できない）
+ * - 人が書くページに `#part(部品名)` の行を書くと、そこに部品が入る（[expand]）
+ * - 部品の中身は、Markdown として読む前に差し込む。だから部品の GUI のすぐ下に、ページ側で番号付きの説明を書ける
+ */
+object Parts {
+    /** `#part(名前)` だけの行 */
+    private val PART = Regex("""#part\((.+)\)""")
+
+    /** 差し込んだ部品の前後に置く印（[MarkdownRenderer] が枠にする） */
+    internal val BEGIN = Regex("""#partbegin\((.*)\)""")
+    internal const val END = "#partend"
+    internal const val MISSING_PREFIX = "!"
+
+    data class Ref(val ref: String, val resolved: String?)
+
+    /**
+     * 本文の `#part(名前)` の行を、部品の中身に置き換える。コードブロックの中は置き換えない。
+     * 部品の中の `#part` は置き換えない（入れ子にしない）。部品の先頭の `# 見出し` は除く。
+     * @param read ページ名 → 本文（無ければ null）
+     */
+    fun expand(text: String, pagePath: String?, read: (String) -> String?): String {
+        if (!text.contains("#part(")) return text
+        var inFence = false
+        return text.lines().joinToString("\n") { line ->
+            val t = line.trim()
+            if (t.startsWith("```") || t.startsWith("~~~")) inFence = !inFence
+            val m = if (inFence) null else PART.matchEntire(t)
+            if (m == null) return@joinToString line
+            val ref = m.groupValues[1].trim()
+            val found = PagePaths.partCandidates(pagePath, ref).firstNotNullOfOrNull { p -> read(p)?.let { p to it } }
+            if (found == null) {
+                "\n#partbegin(${encode(MISSING_PREFIX + ref)})\n\n（部品「$ref」はまだありません。プラグインが送ると、ここに出ます）\n\n$END\n"
+            } else {
+                val body = found.second.removePrefix("\uFEFF").replace("\r\n", "\n").lines()
+                    .dropWhile { it.isBlank() }
+                    .let { if (it.firstOrNull()?.startsWith("# ") == true) it.drop(1) else it }
+                    .joinToString("\n").trim()
+                "\n#partbegin(${encode(found.first)})\n\n$body\n\n$END\n"
+            }
+        }
+    }
+
+    /** 印の中のページ名は、Markdown の記号（`_` `*` など）に化けないよう、英数字と % だけにする */
+    internal fun encode(s: String): String =
+        java.net.URLEncoder.encode(s, Charsets.UTF_8).replace("+", "%20").replace("_", "%5F").replace("*", "%2A").replace("-", "%2D").replace(".", "%2E")
+
+    internal fun decode(s: String): String = java.net.URLDecoder.decode(s.replace("+", "%2B"), Charsets.UTF_8)
+
+    /** 本文で使っている部品（`#part` の行）。[resolve] で実際のページ名にする */
+    fun references(text: String, pagePath: String?, exists: (String) -> Boolean): List<Ref> {
+        if (!text.contains("#part(")) return emptyList()
+        var inFence = false
+        return text.lines().mapNotNull { line ->
+            val t = line.trim()
+            if (t.startsWith("```") || t.startsWith("~~~")) inFence = !inFence
+            val m = if (inFence) null else PART.matchEntire(t)
+            m?.groupValues?.get(1)?.trim()?.let { ref -> Ref(ref, PagePaths.partCandidates(pagePath, ref).firstOrNull(exists)) }
+        }
+    }
+}

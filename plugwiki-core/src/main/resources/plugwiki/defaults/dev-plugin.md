@@ -46,6 +46,7 @@ dependencies:
 | `wiki/遊び方.md` | `root/遊び方` |
 | `wiki/commands/shop.md` | `commands/root/shop`（[[コマンド一覧>commands]] に自動で載る） |
 | `wiki/更新履歴.md` | `root/更新履歴` |
+| `wiki/_parts/設定画面.md` | 部品 `root/_parts/設定画面`（ページに `#part(root/設定画面)` と書くと入る。Web では編集できず、いつもこの内容になる） |
 | `wiki/images/ball.png` | 画像 `root/images/ball.png` |
 
 `root` はプラグインのページを置く階層（例: `ResourcePackFlow`）です。本文の `{{root}}` は root に置き換わるので、ページ同士のリンクは `[[遊び方>{{root}}/遊び方]]` と書きます。トップページに `#ls({{root}})` と書くと、全ページへのリンクが自動で並びます。
@@ -84,6 +85,7 @@ wiki.close();
 | `publishResources()` | jar の `wiki/` のページと画像を送る（起動時に 1 回） |
 | `putPage(名前, 本文)` | ページを作る・丸ごと置き換える。名前は root からの相対名（`""` は root そのもの）。メインスレッドから呼んでよい |
 | `deletePage(名前)` | ページを消す |
+| `putPart(名前, 本文)` / `deletePart(名前)` | 部品（`root/_parts/名前`）を作る・置き換える・消す。値段の表など、ゲーム内のデータから作る部分に使う |
 | `putFile(名前, バイト列)` | 画像を送る（png / jpg / gif / webp） |
 | `pageUrl(名前)` | ページの URL（PlugWiki が無ければ null） |
 | `getPage(名前)` | 今の本文（中継モードではネットワーク越しなので、メインスレッドでは呼ばない） |

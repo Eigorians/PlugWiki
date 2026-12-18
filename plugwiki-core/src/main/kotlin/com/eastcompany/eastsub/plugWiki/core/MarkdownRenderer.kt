@@ -2,6 +2,7 @@ package com.eastcompany.eastsub.plugWiki.core
 
 import org.commonmark.ext.autolink.AutolinkExtension
 import org.commonmark.ext.gfm.strikethrough.StrikethroughExtension
+import org.commonmark.ext.gfm.tables.TableCell
 import org.commonmark.ext.gfm.tables.TablesExtension
 import org.commonmark.node.AbstractVisitor
 import org.commonmark.node.BulletList
@@ -59,6 +60,9 @@ class MarkdownRenderer(
         .sanitizeUrls(true)
         .attributeProviderFactory { WikiAttributes() }
         .nodeRendererFactory { RegionRenderer(it) }
+        .nodeRendererFactory { PartRenderer(it) }
+        .nodeRendererFactory { InventoryDescRenderer(it) }
+        .nodeRendererFactory { ColorSpanRenderer(it) }
         .nodeRendererFactory { InventoryRenderer(it, emojiExists) }
         .build()
 
@@ -69,6 +73,7 @@ class MarkdownRenderer(
         val headingIds = IdentityHashMap<Heading, String>()
         val tocLists = IdentityHashMap<Node, Unit>()
         val pageLists = IdentityHashMap<Node, Unit>()
+        var cellStyles = IdentityHashMap<Node, Colors.Style>()
 
         /** 本文に書かれた画像の通し番号（編集画面で、プレビューの画像と本文の `![..](..)` を結び付ける） */
         var imageIndex = 0
@@ -79,8 +84,10 @@ class MarkdownRenderer(
     /** @param takeTitle 先頭の `# 見出し` をタイトルとして取り出し、本文からは除く */
     fun render(markdown: String, takeTitle: Boolean = true): Rendered {
         val doc = parser.parse(isolateRegionMarkers(markdown))
+        wrapParts(doc)
         wrapRegions(doc)
         InventoryGui.transform(doc)
+        val cellStyles = Colors.apply(doc)
         var title: String? = null
         val first = doc.firstChild
         if (takeTitle && first is Heading && first.level == 1) {
@@ -89,6 +96,7 @@ class MarkdownRenderer(
         }
 
         val st = RenderState()
+        st.cellStyles = cellStyles
         val headings = mutableListOf<Heading>()
         val tocMarkers = mutableListOf<Paragraph>()
         val lsMarkers = mutableListOf<Pair<Paragraph, String>>()
@@ -141,6 +149,35 @@ class MarkdownRenderer(
             val t = line.trim()
             if (t.startsWith("```") || t.startsWith("~~~")) inFence = !inFence
             if (!inFence && (REGION_START.matches(t) || REGION_END.matches(t))) "\n$t\n" else line
+        }
+    }
+
+    /** [Parts.expand] が差し込んだ部品（`#partbegin` 〜 `#partend` の段落）を [PartBlock] にまとめる */
+    private fun wrapParts(parent: Node) {
+        var node = parent.firstChild
+        while (node != null) {
+            val begin = markerText(node)?.let { Parts.BEGIN.matchEntire(it) }
+            if (begin == null) {
+                node = node.next
+                continue
+            }
+            val raw = Parts.decode(begin.groupValues[1])
+            val missing = raw.startsWith(Parts.MISSING_PREFIX)
+            val part = PartBlock(raw.removePrefix(Parts.MISSING_PREFIX), missing)
+            node.insertBefore(part)
+            var cur = node.next
+            node.unlink()
+            while (cur != null) {
+                val next = cur.next
+                if (markerText(cur) == Parts.END) {
+                    cur.unlink()
+                    cur = next
+                    break
+                }
+                part.appendChild(cur)
+                cur = next
+            }
+            node = cur
         }
     }
 
@@ -266,12 +303,13 @@ class MarkdownRenderer(
                     st?.pageLists?.containsKey(node) == true -> attributes["class"] = "pagelist"
                 }
                 is Link -> linkAttributes(node, attributes)
+                is TableCell -> st?.cellStyles?.get(node)?.let { attributes["style"] = it.css }
                 // インベントリのすぐ下の番号付きリスト = マスの番号の説明
-                is OrderedList -> if (node.parent is InventoryBlock) attributes["class"] = "inv-desc"
+                is OrderedList -> if (node.parent is InventoryBlock || node.parent is InventoryDesc) attributes["class"] = "inv-desc"
                 is ListItem -> {
                     val list = node.parent as? OrderedList
-                    val block = list?.parent as? InventoryBlock
-                    if (block != null) {
+                    val block = list?.parent.let { it as? InventoryBlock ?: (it as? InventoryDesc)?.block }
+                    if (list != null && block != null) {
                         var i = 0
                         var c = list.firstChild
                         while (c != null && c !== node) { i++; c = c.next }
@@ -415,6 +453,32 @@ private class EmojiPostProcessor(private val exists: (String) -> Boolean) : Post
 internal const val EMOJI_PREFIX = "/mc/"
 
 internal fun emojiUrl(name: String) = "$EMOJI_PREFIX$name.png"
+
+/** プラグインの部品（`#part`）。[path] は部品のページ名、[missing] なら見つからなかった名前 */
+class PartBlock(val path: String, val missing: Boolean) : CustomBlock()
+
+private class PartRenderer(private val context: HtmlNodeRendererContext) : NodeRenderer {
+    private val html = context.writer
+
+    override fun getNodeTypes(): Set<Class<out Node>> = setOf(PartBlock::class.java)
+
+    override fun render(node: Node) {
+        val part = node as PartBlock
+        html.line()
+        html.tag("div", mapOf("class" to if (part.missing) "wiki-part missing" else "wiki-part", "data-part" to part.path))
+        html.tag("div", mapOf("class" to "wiki-part-label", "title" to "この部分はプラグインが自動で更新します。Web では編集できません"))
+        html.text("プラグインが自動で更新")
+        html.tag("/div")
+        var child = part.firstChild
+        while (child != null) {
+            val next = child.next
+            context.render(child)
+            child = next
+        }
+        html.tag("/div")
+        html.line()
+    }
+}
 
 /** 折りたたみブロック（`#region`） */
 class Region(val title: String) : CustomBlock()

@@ -504,12 +504,13 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
 
     internal fun pageExists(path: String): Boolean = store.find(path) != null
 
-    /** 下書きのプレビュー用 */
-    internal fun renderText(text: String): MarkdownRenderer.Rendered = renderer.render(text, takeTitle = true)
+    /** 下書きのプレビュー用。[path] があれば、その場所から見た `#part` の部品も入れる */
+    internal fun renderText(text: String, path: String? = null): MarkdownRenderer.Rendered =
+        renderer.render(Parts.expand(text, path) { store.read(it) }, takeTitle = true)
 
     internal fun renderPage(path: String): RenderedPage? {
         val text = store.read(path) ?: return null
-        val rendered = renderer.render(text, takeTitle = true)
+        val rendered = renderer.render(Parts.expand(text, path) { store.read(it) }, takeTitle = true)
         return RenderedPage(
             path = path,
             title = rendered.title ?: defaultTitle(path),
@@ -524,6 +525,23 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         val right = store.read(PagePaths.RIGHT_MENU)?.let { renderer.render(it, takeTitle = false).html }
         val recent = listPages().sortedByDescending { it.lastModified }.take(config.recentCount)
         return Chrome(config.title, menu, right, recent)
+    }
+
+    /**
+     * どのページの `#part` からも使われていない部品（プラグインが送ったが、人がページから外したものなど）。
+     * 全ページを読むので、ページ一覧の画面でだけ使う
+     */
+    internal fun unusedParts(): List<String> {
+        val all = store.list().map { it.path }
+        val parts = all.filter(PagePaths::isPart)
+        if (parts.isEmpty()) return emptyList()
+        val used = HashSet<String>()
+        for (p in all) {
+            if (PagePaths.isPart(p)) continue
+            val text = store.read(p) ?: continue
+            Parts.references(text, p) { store.find(it) != null }.mapNotNullTo(used) { it.resolved }
+        }
+        return parts.filterNot { it in used }.sorted()
     }
 
     private fun titleOf(path: String, text: String?): String =

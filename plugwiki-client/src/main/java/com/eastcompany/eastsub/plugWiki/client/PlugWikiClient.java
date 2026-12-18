@@ -50,12 +50,14 @@ import java.util.logging.Level;
 public final class PlugWikiClient implements AutoCloseable {
 
     /** このファイルの版。PlugWiki の /download/PlugWikiClient.java と比べて古ければ取り直す */
-    public static final String VERSION = "3";
+    public static final String VERSION = "4";
 
     private static final String API = "com.eastcompany.eastsub.plugWiki.api.PlugWikiApi";
     private static final String RESOURCE_DIR = "wiki/";
     /** jar の wiki/commands/ は、Wiki の commands/root/ に置く（コマンド一覧に載る） */
     private static final String COMMANDS_DIR = "commands/";
+    /** jar の wiki/_parts/ は部品（Web では編集できない。いつもプラグインの内容で置き換える） */
+    private static final String PARTS_DIR = "_parts/";
     private static final List<String> IMAGE_EXTENSIONS = List.of("png", "jpg", "jpeg", "gif", "webp");
 
     private final Plugin plugin;
@@ -121,6 +123,21 @@ public final class PlugWikiClient implements AutoCloseable {
         submit(() -> invoke("putPage", new Class<?>[]{String.class, String.class}, path, text));
     }
 
+    /**
+     * 部品を作る、または丸ごと置き換える（root/_parts/名前）。部品は Web では編集できず、いつもプラグインの内容になる。
+     * 人が書くページに #part(名前) と書くと、そこに入る（表・インベントリの絵・画像など、プラグインが最新に保ちたい部分に使う）。
+     * プラグインのバージョンでしか変わらない部品は、jar の wiki/_parts/名前.md に置けば publishResources() が送る
+     */
+    public void putPart(String name, String markdown) {
+        String n = trimSlashes(name);
+        if (n.isEmpty()) throw new IllegalArgumentException("部品の名前を指定してください（例: \"在庫\"）");
+        putPage(PARTS_DIR + n, markdown);
+    }
+
+    public void deletePart(String name) {
+        deletePage(PARTS_DIR + trimSlashes(name));
+    }
+
     public void deleteCommandPage(String command) {
         String path = commandName(command);
         submit(() -> invoke("deletePage", new Class<?>[]{String.class}, path));
@@ -147,6 +164,7 @@ public final class PlugWikiClient implements AutoCloseable {
      *   <li>wiki/コマンド.md → root/コマンド</li>
      *   <li>wiki/更新履歴.md → root/更新履歴</li>
      *   <li>wiki/commands/shop.md → commands/root/shop（コマンド一覧に載る。/shop ~ を全部まとめたページ）</li>
+     *   <li>wiki/_parts/設定画面.md → 部品 root/_parts/設定画面（ページに #part(設定画面) と書くと入る。いつもプラグインの内容で置き換える）</li>
      *   <li>wiki/images/ball.png → 画像 root/images/ball.png</li>
      * </ul>
      */
@@ -214,7 +232,12 @@ public final class PlugWikiClient implements AutoCloseable {
                         String path = page.startsWith(COMMANDS_DIR)
                                 ? commandName(page.substring(COMMANDS_DIR.length()))
                                 : fullName(page);
-                        publishPage(path, text.replace("{{root}}", root));
+                        if (page.startsWith(PARTS_DIR)) {
+                            // 部品は人が編集しないので、いつもプラグインの内容で置き換える
+                            invoke("putPage", new Class<?>[]{String.class, String.class}, path, text.replace("{{root}}", root));
+                        } else {
+                            publishPage(path, text.replace("{{root}}", root));
+                        }
                         pages++;
                     } else if (IMAGE_EXTENSIONS.contains(ext)) {
                         invoke("putFile", new Class<?>[]{String.class, byte[].class}, fullName(rel), bytes);

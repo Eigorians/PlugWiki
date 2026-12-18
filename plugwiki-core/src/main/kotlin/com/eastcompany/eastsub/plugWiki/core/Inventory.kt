@@ -169,10 +169,19 @@ internal class InventoryGui(
                 val block = InventoryBlock(guis[i], "inv${i + 1}", ids)
                 code.insertBefore(block)
                 val next = code.next
+                val part = block.parent as? PartBlock
                 code.unlink()
                 if (next is OrderedList) {
                     next.unlink()
                     block.appendChild(next)
+                } else if (next == null && part != null && part.next is OrderedList) {
+                    // 部品の最後が GUI なら、部品のすぐ後ろ（ページ側。人が直せる）の番号付きリストを説明にする。
+                    // リストは部品の枠の外に置いたまま、番号だけを GUI と結び付ける
+                    val list = part.next as OrderedList
+                    val desc = InventoryDesc(block)
+                    list.insertBefore(desc)
+                    list.unlink()
+                    desc.appendChild(list)
                 }
             }
         }
@@ -186,6 +195,22 @@ internal class InventoryBlock(
     /** 同じページの GUI のタイトル → id（開く画面のリンク先） */
     val titles: Map<String, String> = emptyMap(),
 ) : CustomBlock()
+
+/** GUI から離れた場所（部品の枠の外）にある、その GUI の番号の説明（中に番号付きリストが 1 つ） */
+internal class InventoryDesc(val block: InventoryBlock) : CustomBlock()
+
+internal class InventoryDescRenderer(private val context: HtmlNodeRendererContext) : NodeRenderer {
+    override fun getNodeTypes(): Set<Class<out Node>> = setOf(InventoryDesc::class.java)
+
+    override fun render(node: Node) {
+        var child = node.firstChild
+        while (child != null) {
+            val next = child.next
+            context.render(child)
+            child = next
+        }
+    }
+}
 
 internal class InventoryRenderer(
     private val context: HtmlNodeRendererContext,

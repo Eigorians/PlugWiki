@@ -204,9 +204,10 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
         // 編集画面のプレビュー（保存はしない）
         post("/api/preview") {
             if ((call.request.contentLength() ?: 0) > MAX_BODY_BYTES * 2) return@post call.respond(HttpStatusCode.PayloadTooLarge)
-            val text = call.receiveParameters()["text"].orEmpty().replace("\r\n", "\n")
+            val form = call.receiveParameters()
+            val text = form["text"].orEmpty().replace("\r\n", "\n")
             if (text.toByteArray().size > MAX_BODY_BYTES) return@post call.respond(HttpStatusCode.PayloadTooLarge)
-            val r = wiki.renderText(text)
+            val r = wiki.renderText(text, form["path"]?.let(PagePaths::normalize))
             val html = (r.title?.let { "<h1 class=\"page-name\">" + escapeHtml(it) + "</h1>" } ?: "") + r.html
             call.respondText(html, ContentType.Text.Html.withCharset(Charsets.UTF_8))
         }
