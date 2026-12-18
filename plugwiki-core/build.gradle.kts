@@ -37,6 +37,10 @@ kotlin {
 }
 
 tasks.processResources {
+    // jar の版（AI に貼る文で、GitHub の指示書を同じ版のタグから取らせるのに使う）
+    val ver = project.version.toString()
+    inputs.property("version", ver)
+    filesMatching("plugwiki/build.properties") { filter { it.replace("@version@", ver) } }
     from(apiJar) {
         into("plugwiki")
         rename { "plugwiki-api.jar" }

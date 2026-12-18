@@ -50,6 +50,7 @@ class PlugWikiVelocity @Inject constructor(
     // 他プラグイン向け: そのまま Wiki（または中継）に渡す
     override fun getPage(path: String): String? = wiki.getPage(path)
     override fun putPage(path: String, markdown: String) = wiki.putPage(path, markdown)
+    override fun publishPage(path: String, markdown: String) = wiki.publishPage(path, markdown)
     override fun deletePage(path: String): Boolean = wiki.deletePage(path)
     override fun listPages(): List<PageInfo> = wiki.listPages()
     override fun pageUrl(path: String): String = wiki.pageUrl(path)
@@ -70,6 +71,24 @@ class PlugWikiVelocity @Inject constructor(
         proxy.scheduler.buildTask(this, Runnable {
             withPluginClassLoader { wiki.reconfigure(newConfig) }
             done()
+        }).schedule()
+    }
+
+    /** 下書きの反映（中継モードではメインに問い合わせるので裏で行う） */
+    fun applyDraft(code: String, by: String, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.ApplyResult) -> Unit) {
+        proxy.scheduler.buildTask(this, Runnable {
+            val result = wiki.applyDraft(code, by)
+            if (result.ok) logger.info("{} が Wiki の下書き {} を反映しました: {}", by, code.uppercase(), result.path)
+            done(result)
+        }).schedule()
+    }
+
+    /** /vwiki image：URL から画像を取るので、別スレッドで実行する */
+    fun addImage(name: String, url: String, by: String, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.ImageResult) -> Unit) {
+        proxy.scheduler.buildTask(this, Runnable {
+            val result = wiki.addImage(name, url, by)
+            if (result.ok) logger.info("{} が Wiki の一時置き場に画像「{}」を入れました: {}", by, name, url)
+            done(result)
         }).schedule()
     }
 
@@ -111,6 +130,9 @@ class PlugWikiVelocity @Inject constructor(
             texturesDir = dataDir.resolve("textures"),
             // /download/PlugWiki.jar はテストサーバー用の Paper 版なので、Velocity 版の jar は配らない（GitHub を案内する）
             pluginJar = null,
+            // 書いていなければ resourcepacks と addon（[] と書けば使わない）
+            resourcePackDirs = (if ("resource-pack-dirs" in c) (c["resource-pack-dirs"] as? List<*>).orEmpty().map { it.toString() } else WikiConfig.DEFAULT_PACK_DIRS)
+                .map { it.trim() }.filter { it.isNotEmpty() }.map { dataDir.resolve(it) },
             apiKey = apiKey,
             host = str("host", "0.0.0.0"),
             port = int("port", 8080),

@@ -6,7 +6,8 @@
 #           ロビーやミニゲームなど、Wiki を置かないサーバーで使う。連携するプラグインはキーを知らなくてよい
 mode: server
 
-# 中継モードの送り先（メインの Wiki の public-url。例: https://wiki.example.com）
+# 中継モードの送り先（例: https://wiki.example.com）。メインと同じマシンなら http://localhost:8080
+# （同じマシンからは自分の外向きの URL に届かないことが多い）。プレイヤーに見せるリンクは public-url を使う
 relay-url: ""
 # メインに届かなかったとき、送り直す間隔（秒）
 relay-retry-seconds: 30
@@ -18,7 +19,7 @@ port: 8080
 # サイトのタイトル（ヘッダーに表示）
 title: PlugWiki
 
-# 外部から見た URL（例: https://wiki.example.com）。ゲーム内に表示するリンクや API の返す URL に使う
+# 外部から見た URL（例: https://wiki.example.com）。ゲーム内に表示するリンクや API の返す URL に使う（中継モードでも）
 # 空なら http://localhost:<port>
 public-url: ""
 
@@ -52,3 +53,13 @@ atwiki-menu-interval-minutes: 5
 mc-emoji: true
 # 画像のバージョン。空ならこのサーバーと同じバージョン
 minecraft-version: ""
+
+# リソースパックのアイテム（assets/<名前空間>/items/<ID>.json）を絵文字に使う。書き方は :名前空間.ID:（例: :casino.chips.red:）
+# 下のフォルダに入れた .zip を読みます（展開したフォルダは読みません）。フォルダが無ければ作ります
+#   resourcepacks : サーバーのリソースパック。シンボリックリンクで、zip のある場所につないでも構いません
+#   addon         : 追加のリソースパック
+# 上のフォルダが優先（同じアイテムが複数の zip にあるときは、先に見つかったもの。フォルダの中は名前順）
+# PlugWiki は zip を読むだけで、何も書き込みません。描いた絵は pack-emoji フォルダに保存します
+# 読み込みが済むと、全部の絵文字を並べたページ「リソースパックの絵文字」を自動で作ります
+# 使わないときは []。ほかの場所も読むときは、例: ["resourcepacks", "addon", "/srv/packs"]
+resource-pack-dirs: ["resourcepacks", "addon"]

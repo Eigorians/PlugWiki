@@ -43,6 +43,24 @@ class PlugWikiPaper : JavaPlugin() {
         })
     }
 
+    /** 下書きの反映（中継モードではメインに問い合わせるので裏で行い、結果はメインスレッドで返す） */
+    fun applyDraft(code: String, by: String, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.ApplyResult) -> Unit) {
+        server.scheduler.runTaskAsynchronously(this, Runnable {
+            val result = wiki.applyDraft(code, by)
+            if (result.ok) logger.info("$by が Wiki の下書き ${code.uppercase()} を反映しました: ${result.path}")
+            server.scheduler.runTask(this, Runnable { done(result) })
+        })
+    }
+
+    /** /plugwiki image：URL から画像を取るので非同期で実行し、結果はメインスレッドで返す */
+    fun addImage(name: String, url: String, by: String, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.ImageResult) -> Unit) {
+        server.scheduler.runTaskAsynchronously(this, Runnable {
+            val result = wiki.addImage(name, url, by)
+            if (result.ok) logger.info("$by が Wiki の一時置き場に画像「$name」を入れました: $url")
+            server.scheduler.runTask(this, Runnable { done(result) })
+        })
+    }
+
     private fun loadWikiConfig(): WikiConfig {
         reloadConfig()
         val c = config
@@ -71,6 +89,9 @@ class PlugWikiPaper : JavaPlugin() {
             minecraftVersion = c.getString("minecraft-version", "")!!.ifBlank { server.minecraftVersion },
             texturesDir = dataFolder.toPath().resolve("textures"),
             pluginJar = file.toPath(),
+            // 書いていなければ resourcepacks と addon（[] と書けば使わない）
+            resourcePackDirs = (if (c.isSet("resource-pack-dirs")) c.getStringList("resource-pack-dirs") else WikiConfig.DEFAULT_PACK_DIRS)
+                .map { it.trim() }.filter { it.isNotEmpty() }.map { dataFolder.toPath().resolve(it) },
             apiKey = apiKey,
             host = c.getString("host", "0.0.0.0")!!,
             port = c.getInt("port", 8080),

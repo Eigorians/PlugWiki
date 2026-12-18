@@ -50,7 +50,7 @@ import java.util.logging.Level;
 public final class PlugWikiClient implements AutoCloseable {
 
     /** このファイルの版。PlugWiki の /download/PlugWikiClient.java と比べて古ければ取り直す */
-    public static final String VERSION = "1";
+    public static final String VERSION = "2";
 
     private static final String API = "com.eastcompany.eastsub.plugWiki.api.PlugWikiApi";
     private static final String RESOURCE_DIR = "wiki/";
@@ -114,6 +114,7 @@ public final class PlugWikiClient implements AutoCloseable {
 
     /**
      * jar の中の wiki/ フォルダにあるページ（.md）と画像を、まとめて送る。
+     * Wiki で人が編集したページは上書きされない（人の編集を .md に取り込み、「取り込み済み」の印を書くと、また更新されるようになる）。
      * 他のプラグインの読み込みが終わってから送るよう、サーバーの最初のティックまで待つ。
      * <ul>
      *   <li>wiki/index.md → root のページ</li>
@@ -183,7 +184,7 @@ public final class PlugWikiClient implements AutoCloseable {
                         if (page.equals("index")) page = "";
                         String text = new String(bytes, StandardCharsets.UTF_8);
                         if (text.startsWith("﻿")) text = text.substring(1);
-                        invoke("putPage", new Class<?>[]{String.class, String.class}, fullName(page), text.replace("{{root}}", root));
+                        publishPage(fullName(page), text.replace("{{root}}", root));
                         pages++;
                     } else if (IMAGE_EXTENSIONS.contains(ext)) {
                         invoke("putFile", new Class<?>[]{String.class, byte[].class}, fullName(rel), bytes);
@@ -196,6 +197,19 @@ public final class PlugWikiClient implements AutoCloseable {
             return;
         }
         if (isAvailable()) plugin.getLogger().info("[PlugWiki] " + root + " に " + pages + " ページ・画像 " + files + " 枚を送りました");
+    }
+
+    /**
+     * 説明ページは publishPage で送る（Wiki で人が編集していれば、そちらが優先される）。
+     * publishPage が無い古い PlugWiki には putPage で送る。
+     */
+    private void publishPage(String path, String text) {
+        try {
+            invoke("publishPage", new Class<?>[]{String.class, String.class}, path, text);
+        } catch (IllegalStateException e) {
+            if (!(e.getCause() instanceof NoSuchMethodException)) throw e;
+            invoke("putPage", new Class<?>[]{String.class, String.class}, path, text);
+        }
     }
 
     private void submit(Runnable task) {

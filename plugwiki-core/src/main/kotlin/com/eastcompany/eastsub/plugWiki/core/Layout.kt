@@ -4,6 +4,18 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.html.respondHtml
 import kotlinx.html.DIV
+import kotlinx.html.FlowContent
+import kotlinx.html.h3
+import kotlinx.html.dialog
+import kotlinx.html.FormMethod
+import kotlinx.html.button
+import kotlinx.html.form
+import kotlinx.html.h2
+import kotlinx.html.pre
+import kotlinx.html.ButtonType
+import kotlinx.html.hiddenInput
+import kotlinx.html.strong
+import kotlinx.html.textArea
 import kotlinx.html.InputType
 import kotlinx.html.code
 import kotlinx.html.img
@@ -172,7 +184,7 @@ private suspend fun ApplicationCall.respondWiki(
 }
 
 /** ページ上部の情報欄（サイト名・タイトル・最終更新） */
-private fun DIV.pageInfo(siteTitle: String, title: String, updated: Instant?) {
+private fun DIV.pageInfo(siteTitle: String, title: String, updated: Instant?, tools: (DIV.() -> Unit)? = null) {
     div("page-info") {
         p("small") { +siteTitle }
         h1("page-name") { +title }
@@ -182,7 +194,23 @@ private fun DIV.pageInfo(siteTitle: String, title: String, updated: Instant?) {
                 time { +updated.format(DATE_TIME) }
             }
         }
+        tools?.let { div("page-tools") { it() } }
     }
+}
+
+/** ページの編集・編集記録へのリンクと、誰が書いているページかの表示 */
+private fun DIV.pageTools(wiki: PlugWikiCore, path: String) {
+    val meta = wiki.meta(path)
+    when {
+        meta?.kind == Source.LIVE -> span("badge live") { +"プラグインが自動で更新するページ" }
+        meta?.humanEdit != null -> span("badge human") {
+            +"${meta.humanEdit.by} さんの編集を優先中"
+            if (meta.pluginPending != null) +"（プラグインに新しい版あり）"
+        }
+        meta?.kind == Source.RESOURCE -> span("badge resource") { +"プラグインの説明ページ" }
+    }
+    if (wiki.notEditableReason(path) == null) a(href = editUrl(path)) { +"編集" }
+    if (meta != null) a(href = historyUrl(path)) { +"編集記録" }
 }
 
 private fun crumbsFor(wiki: PlugWikiCore, path: String, title: String): List<Crumb> {
@@ -199,7 +227,7 @@ private fun crumbsFor(wiki: PlugWikiCore, path: String, title: String): List<Cru
 internal suspend fun ApplicationCall.respondPage(wiki: PlugWikiCore, path: String) {
     val page = wiki.renderPage(path) ?: return respondNotFound(wiki, path)
     respondWiki(wiki, page.title, crumbsFor(wiki, path, page.title)) {
-        pageInfo(wiki.config.title, page.title, page.lastModified)
+        pageInfo(wiki.config.title, page.title, page.lastModified) { pageTools(wiki, path) }
         div("wiki-body") {
             id = "wikibody"
             unsafe { +page.html }
@@ -213,7 +241,10 @@ internal suspend fun ApplicationCall.respondNotFound(wiki: PlugWikiCore, path: S
         div("wiki-body") {
             id = "wikibody"
             p { +"このページはまだ作成されていません。" }
-            p("note") { +"pages フォルダに「$path.md」を置くか、API で送ると作成されます。" }
+            if (wiki.notEditableReason(path) == null) {
+                p { a(href = editUrl(path)) { +"このページを作る" } }
+            }
+            p("note") { +"pages フォルダに「$path.md」を置くか、API で送っても作成されます。" }
         }
     }
 }
@@ -242,17 +273,25 @@ internal suspend fun ApplicationCall.respondPageList(wiki: PlugWikiCore) {
     }
 }
 
-/** 使える Minecraft の絵文字の一覧。クリックすると `:名前:` をコピーする */
+/** 使える絵文字の一覧（Minecraft と、リソースパックのアイテム）。クリックすると `:名前:` をコピーする */
 internal suspend fun ApplicationCall.respondEmojiList(wiki: PlugWikiCore) {
     val textures = wiki.textures()
     val names = textures?.names().orEmpty()
+    val packs = wiki.packEmoji()
+    val packNames = packs?.names().orEmpty()
     val crumbs = listOf(Crumb(wiki.config.title, "/"), Crumb("絵文字一覧", null))
     respondWiki(wiki, "絵文字一覧", crumbs) {
         pageInfo(wiki.config.title, "絵文字一覧", null)
         div("wiki-body") {
             id = "wikibody"
+            if (names.isNotEmpty() || packNames.isNotEmpty()) {
+                input(type = InputType.search, classes = "emoji-search") {
+                    id = "emoji-search"
+                    placeholder = "名前で絞り込む（例: sword）"
+                }
+            }
             when {
-                textures == null -> p { +"絵文字は無効になっています（config.yml の mc-emoji）。" }
+                textures == null -> p { +"Minecraft の絵文字は無効になっています（config.yml の mc-emoji）。" }
                 names.isEmpty() -> p { +"Minecraft の画像を準備しています。しばらくしてから開き直してください。" }
                 else -> {
                     p {
@@ -264,32 +303,176 @@ internal suspend fun ApplicationCall.respondEmojiList(wiki: PlugWikiCore) {
                         code { +":diamond_sword:" }
                         +"）です。クリックするとコピーできます。全 ${names.size} 個。"
                     }
-                    input(type = InputType.search, classes = "emoji-search") {
-                        id = "emoji-search"
-                        placeholder = "名前で絞り込む（例: sword）"
-                    }
-                    ul("emoji-list") {
-                        names.forEach { n ->
-                            li {
-                                attributes["data-name"] = n
-                                title = ":$n:"
-                                img(src = emojiUrl(n), alt = ":$n:", classes = "mc-emoji") { attributes["loading"] = "lazy" }
-                                span { +n }
-                            }
+                    emojiList(names)
+                }
+            }
+            if (packs != null) {
+                h2 { +"リソースパックのアイテム" }
+                when {
+                    !packs.isReady -> p { +"リソースパックを読んでいます。しばらくしてから開き直してください。" }
+                    packNames.isEmpty() -> p { +"設定のフォルダに、アイテム（assets/<名前空間>/items）のあるリソースパックが見つかりませんでした。" }
+                    else -> {
+                        p {
+                            +"リソースパック ${packs.packCount} 個のアイテムです。"
+                            code { +":名前空間.ID:" }
+                            +"（例: "
+                            code { +":${packNames.first()}:" }
+                            +"）と書きます。全 ${packNames.size} 個。表で並べたページ: "
+                            a(href = PagePaths.urlPath(PagePaths.PACK_EMOJI)) { +PagePaths.PACK_EMOJI }
+                        }
+                        packNames.groupBy { it.substringBefore('.') }.forEach { (ns, list) ->
+                            h3 { +ns }
+                            emojiList(list)
                         }
                     }
-                    script {
-                        unsafe {
-                            +"""
-                            (function(){
-                              var q=document.getElementById('emoji-search'), items=document.querySelectorAll('.emoji-list li');
-                              q.addEventListener('input',function(){var v=q.value.trim().toLowerCase();
-                                items.forEach(function(li){li.style.display=li.dataset.name.indexOf(v)>=0?'':'none';});});
-                              items.forEach(function(li){li.addEventListener('click',function(){
-                                var t=':'+li.dataset.name+':'; if(navigator.clipboard) navigator.clipboard.writeText(t);
-                                li.classList.add('copied'); setTimeout(function(){li.classList.remove('copied');},800);});});
-                            })();
-                            """.trimIndent()
+                }
+            }
+            if (names.isNotEmpty() || packNames.isNotEmpty()) {
+                script {
+                    unsafe {
+                        +"""
+                        (function(){
+                          var q=document.getElementById('emoji-search'), items=document.querySelectorAll('.emoji-list li');
+                          q.addEventListener('input',function(){var v=q.value.trim().toLowerCase();
+                            items.forEach(function(li){li.style.display=li.dataset.name.indexOf(v)>=0?'':'none';});});
+                          items.forEach(function(li){li.addEventListener('click',function(){
+                            var t=':'+li.dataset.name+':'; if(navigator.clipboard) navigator.clipboard.writeText(t);
+                            li.classList.add('copied'); setTimeout(function(){li.classList.remove('copied');},800);});});
+                        })();
+                        """.trimIndent()
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun FlowContent.emojiList(names: List<String>) {
+    ul("emoji-list") {
+        names.forEach { n ->
+            li {
+                attributes["data-name"] = n
+                title = ":$n:"
+                img(src = emojiUrl(n), alt = ":$n:", classes = "mc-emoji") { attributes["loading"] = "lazy" }
+                span { +n }
+            }
+        }
+    }
+}
+
+// ---- 編集 ----
+
+private fun editCrumbs(wiki: PlugWikiCore, path: String, label: String) =
+    listOf(Crumb(wiki.config.title, "/"), Crumb(path, if (wiki.pageExists(path)) PagePaths.urlPath(path) else null), Crumb(label, null))
+
+/** 編集画面。保存すると下書きになり、ゲーム内のコマンドで反映する */
+internal suspend fun ApplicationCall.respondEditor(wiki: PlugWikiCore, path: String, text: String? = null, error: String? = null) {
+    val reason = wiki.notEditableReason(path)
+    val current = wiki.getPage(path)
+    respondWiki(wiki, "$path の編集", editCrumbs(wiki, path, "編集"), if (reason != null) HttpStatusCode.Forbidden else HttpStatusCode.OK) {
+        pageInfo(wiki.config.title, "$path の編集", null)
+        div("wiki-body") {
+            id = "wikibody"
+            if (reason != null) {
+                p { +reason }
+                return@div
+            }
+            if (error != null) p("error") { +error }
+            wiki.meta(path)?.let { m ->
+                if (m.kind == Source.RESOURCE) p("note") {
+                    +"このページはプラグインの説明ページです。編集すると、人の編集が優先され、プラグインが送ってくる内容では上書きされなくなります。"
+                }
+            }
+            form(action = editUrl(path), method = FormMethod.post, classes = "editor") {
+                hiddenInput(name = "base") { value = current?.let(PageMetaStore::hash) ?: "new" }
+                div("editor-toolbar") {
+                    button(type = ButtonType.button, classes = "open-image-picker") { +"🖼 画像を貼る" }
+                    span("note") { +"本文の上で右クリックしても貼れます。プレビューの画像は左右にドラッグすると大きさを変えられます。" }
+                }
+                div("editor-wrap") {
+                    textArea(rows = "24", classes = "editor-text") {
+                        name = "text"
+                        +(text ?: current ?: "# $path\n\n")
+                    }
+                    div("editor-preview wiki-body") { id = "editor-preview" }
+                }
+                p { button(classes = "editor-save") { +"下書きを保存" } }
+            }
+            dialog("image-picker") {
+                id = "image-picker"
+                div("picker-head") {
+                    strong { +"画像を貼る" }
+                    button(type = ButtonType.button) { id = "image-picker-close"; +"閉じる" }
+                }
+                p("note") {
+                    +"マイクラで "
+                    code { +"/plugwiki image <名前> <URL>" }
+                    +" を実行すると、画像がここに入ります（${wiki.inbox().ttlHours} 時間で消えます）。URL は imgur などの画像の直リンク（https）。"
+                    +"貼った画像は、下書きを反映したときにページに保存されます。"
+                }
+                div { id = "image-picker-list" }
+            }
+            script(src = "/static/editor.js") { defer = true }
+            p("note") {
+                +"保存しただけではページは変わりません。表示される番号を、マイクラにログインしてコマンドで入力すると反映されます（荒らし対策）。書き方は "
+                a(href = PagePaths.urlPath("記法ガイド")) { +"記法ガイド" }
+                +" を見てください。"
+            }
+        }
+    }
+}
+
+/** 下書きを保存した後の画面。反映のコマンドとプレビュー */
+internal suspend fun ApplicationCall.respondDraftSaved(wiki: PlugWikiCore, draft: DraftStore.Draft) {
+    val preview = wiki.renderText(draft.text)
+    respondWiki(wiki, "下書きを保存しました", editCrumbs(wiki, draft.path, "下書き")) {
+        pageInfo(wiki.config.title, "下書きを保存しました", null)
+        div("wiki-body") {
+            id = "wikibody"
+            p { +"まだページには反映されていません。マイクラにログインして、次のコマンドを実行してください。" }
+            div("draft-command") {
+                code { +"/plugwiki apply ${draft.code}" }
+            }
+            p("note") {
+                +"${wiki.drafts.ttlMinutes} 分以内に実行してください。プロキシ（Velocity）では "
+                code { +"/vwiki apply ${draft.code}" }
+                +"。反映すると、編集した人としてマイクラの名前が残ります。"
+            }
+            h2 { +"プレビュー" }
+            div("draft-preview") {
+                preview.title?.let { h1("page-name") { +it } }
+                unsafe { +preview.html }
+            }
+        }
+    }
+}
+
+/** 編集記録 */
+internal suspend fun ApplicationCall.respondHistory(wiki: PlugWikiCore, path: String) {
+    val meta = wiki.meta(path)
+    respondWiki(wiki, "$path の編集記録", editCrumbs(wiki, path, "編集記録")) {
+        pageInfo(wiki.config.title, "$path の編集記録", null)
+        div("wiki-body") {
+            id = "wikibody"
+            if (meta == null) {
+                p { +"記録はまだありません。" }
+                return@div
+            }
+            meta.humanEdit?.let { h ->
+                p {
+                    strong { +"${h.by} さんの編集を優先しています" }
+                    +"（${h.at.format(DATE_TIME)}）。プラグインがこの編集を取り込んだ版を送ってくるまで、プラグインの内容では上書きしません。"
+                }
+                if (meta.pluginPending != null) p("note") { +"プラグインから届いた新しい版は、反映せずに取ってあります。" }
+            }
+            table {
+                thead { tr { th { +"日時" }; th { +"だれ" }; th { +"内容" } } }
+                tbody {
+                    meta.history.asReversed().forEach { e ->
+                        tr {
+                            td { +e.at.format(DATE_TIME) }
+                            td { +(e.by ?: e.source.label) }
+                            td { +e.note }
                         }
                     }
                 }
@@ -297,3 +480,50 @@ internal suspend fun ApplicationCall.respondEmojiList(wiki: PlugWikiCore) {
         }
     }
 }
+
+// ---- AI への指示書 ----
+
+/** AI に貼る案内文（コピーボタン付き）と、全文付きファイルのダウンロード */
+internal suspend fun ApplicationCall.respondAiPage(wiki: PlugWikiCore) {
+    val crumbs = listOf(Crumb(wiki.config.title, "/"), Crumb("AI に頼む", null))
+    respondWiki(wiki, "AI にプラグインを対応させる", crumbs) {
+        pageInfo(wiki.config.title, "AI にプラグインを対応させる", null)
+        div("wiki-body") {
+            id = "wikibody"
+            p { +"プラグインを作っている AI（Claude Code など）に、次の文を貼って送ってください。AI が最新の指示書を読んで、Wiki に載せる内容を質問しながら組み込みます。" }
+            h2 { +"AI に貼る文" }
+            pre("ai-bootstrap") {
+                id = "ai-bootstrap"
+                +wiki.aiBootstrap()
+            }
+            p {
+                button(type = ButtonType.button, classes = "editor-save") {
+                    id = "ai-copy"
+                    // http（https でない）のサイトでは navigator.clipboard が使えないので、選択してコピーする方法に切り替える
+                    attributes["onclick"] = COPY_SCRIPT
+                    +"コピー"
+                }
+            }
+            h2 { +"URL を読めない AI のとき" }
+            p {
+                +"ブラウザ版の ChatGPT など、この Wiki の URL を読めない・コマンドを使えない AI には、ファイルを添付して「この指示書に従って」と送ってください。ファイルには今の版の指示書が全文入っています（URL から取れる AI は、そちらの最新版を使います）。"
+            }
+            p { a(href = PagePaths.AI_GUIDE_DOWNLOAD, classes = "download-button") { attributes["download"] = ""; +"指示書をダウンロード" } }
+            h2 { +"指示書の中身" }
+            p {
+                a(href = PagePaths.AI_GUIDE_RAW) { +"指示書の全文を見る" }
+                +"（版 ${wiki.aiGuideVersion()}）。API キーは入っていないので、そのまま渡して大丈夫です。"
+            }
+        }
+    }
+}
+
+/** 編集・編集記録の URL（トップページ index も「/edit/index」になるよう、ページ名から作る） */
+internal fun editUrl(path: String) = "/edit/" + PagePaths.encodePath(path)
+internal fun historyUrl(path: String) = "/history/" + PagePaths.encodePath(path)
+
+private const val COPY_SCRIPT = "var t=document.getElementById('ai-bootstrap').innerText,b=document.getElementById('ai-copy');" +
+    "function ok(){b.textContent='コピーしました'}" +
+    "function old(){var a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();" +
+    "try{document.execCommand('copy');ok()}catch(e){b.textContent='選択してコピーしてください'}document.body.removeChild(a)}" +
+    "if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(t).then(ok,old)}else{old()}"

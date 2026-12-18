@@ -1,10 +1,31 @@
 # {{WIKI_TITLE}} 連携ガイド（AI 向け）
 
+<!-- github-only -->
+> **これは GitHub に置いた共通版です。** Wiki から直接取得できなかったときに使います。次のように読み替えてください。
+>
+> - `{{WIKI_URL}}` … 依頼者が貼った文の「Wiki の URL」（例: `http://example.com:8080`）。`{{WIKI_TITLE}}` … その Wiki の名前
+> - `{{PAGES}}`（今あるページ）… `curl -s <Wiki の URL>/api/pages` で取れる。届かなければ「分からない」として進める
+> - `{{GUIDE_VERSION}}` / `{{CLIENT_VERSION}}` … 共通版では分からないので、版の確認は飛ばしてよい
+> - `{{PLUGIN_JAR}}` … `https://github.com/Eigorians/PlugWiki/releases/latest/download/PlugWiki.jar`
+> - PlugWikiClient.java を Wiki から取れないときは、この指示書と同じ場所の `plugwiki-client/src/main/java/com/eastcompany/eastsub/plugWiki/client/PlugWikiClient.java` を取る（URL の `plugwiki-core/...` の部分を差し替える）
+>
+> Wiki に届くようになったら、`curl -s <Wiki の URL>/ai-guide.md` で Wiki の版を取り直し、そちらに従う（Wiki で動いている版に合っている）。
+<!-- /github-only -->
+
 この文書は、プラグインの作者が、プラグインを作っている AI のセッションに渡すためのものです。Wiki「{{WIKI_TITLE}}」に、そのプラグインの説明ページや、ゲーム内のデータ（ショップの中身、座標、ランキングなど）をリアルタイムで載せられるようにします。
 
 - Wiki の URL: {{WIKI_URL}}
 - ページは、すべてプラグインから送る。あなた（AI）が Wiki に直接書き込むことはないので、API キーは使わない・聞かない
 - プラグインは、同じサーバーにある PlugWiki にページを渡すだけ。Wiki が別のサーバーにある場合は、そのサーバーの PlugWiki が中継してくれるので、プラグインは Wiki の場所もキーも知らなくてよい
+
+## この指示書の版
+
+- 指示書の版: `{{GUIDE_VERSION}}`（PlugWikiClient.java の版: `{{CLIENT_VERSION}}`）
+- 最新の指示書は `{{WIKI_URL}}/ai-guide.md` にある。新しいセッションで続きをするときや、作業が長く続いたときは、`curl -s {{WIKI_URL}}/ai-guide.md` で全文を取り直して従う（Web を読む機能は要約することがあるので、コマンドで取る）
+- 版だけを確かめるなら `GET {{WIKI_URL}}/api/ai-guide/version`（キー不要）。JSON の `guide` / `client` が最新の版
+  - `guide` がこの指示書の版と違う → 上の URL から取り直し、新しい方に従う。依頼者に「指示書が新しくなっていたので取り直しました」と伝える
+  - プロジェクトに PlugWikiClient.java があり、その `VERSION` が `client` と違う → `clientUrl` から取り直して差し替える（1 行目の `package` は元のまま）
+  - 届かないときは、この指示書のまま進めてよい
 
 依頼者から「この指示書に従って」などと頼まれたら、下の「進め方」を手順 1 から始めてください。依頼者が別のことを頼んだ場合は、その依頼に必要な節だけを使ってください。
 
@@ -69,6 +90,8 @@
 
 ### 手順 6：完了を報告する
 
+- 次のセッションでも最新の指示書を使えるように、プロジェクトの CLAUDE.md（無ければ作る。AGENTS.md などを使っているならそちら）に次の 1 行を足すことを依頼者に提案し、OK なら足す：
+  `Wiki（PlugWiki）連携を触るときは、先に curl -s {{WIKI_URL}}/ai-guide.md で最新の指示書を全文読み、それに従う（PlugWikiClient.java の版もその手順で確かめる）`
 - 作ったページの一覧（ページ名、URL `{{WIKI_URL}}/pages/ページ名`、起動時に送るか、いつ送るか）
 - 記事メニュー（左のメニュー）に載せたい場合の案内。Wiki のトップページの「登録ページ一覧」には自動で並ぶ。記事メニューは atwiki から取り込んでいることがあり、その場合は atwiki 側のメニューに足す必要がある
 - 依頼者がまだ確かめていないこと
@@ -110,7 +133,25 @@
 - 本文の `{{root}}` は root に置き換わる。ページ同士のリンクは `[[コマンド>{{root}}/コマンド]]`、画像は `![ボール](/files/{{root}}/images/ball.png)` と書く
 - トップページ（`wiki/index.md`）には `#ls({{root}})` を書くと、プラグインの全ページへのリンクが自動で並ぶ
 - 中身が前回と同じなら Wiki には書き込まれない（起動のたびに「最近更新されたページ」に出ることはない）
-- 説明のページを直すときは、このファイルを直す。Wiki 側を直接直しても、次の起動で戻る
+- Wiki ではプレイヤーもページを編集できる（Web で書き、ゲーム内のコマンドで反映）。人が編集した説明ページは、プラグインが送っても上書きされない（人の編集が優先）
+- 説明のページを直すときは、このファイルを直す。その前に、必ず「人の編集を取り込む」の節に従う
+
+### 人の編集を取り込む
+
+`wiki/` の .md を変更する前（ページを足す・直す・消すとき）に、毎回行う:
+
+1. `GET {{WIKI_URL}}/api/human-edits?root=<root>` で、人が編集したまま、まだプラグインに取り込んでいないページを調べる（`root` はこのプラグインの階層。届かなければ飛ばしてよい）。JSON の `path` / `by`（編集した人）/ `at`（日時）/ `mark`（取り込み済みの印）を使う
+2. 1 件でもあれば、それぞれ `GET {{WIKI_URL}}/api/pages/<ページ名>` で今の本文を取り、対応する .md の中身を、その本文で置き換える
+   - 本文の中の root（例: `ResourcePackFlow`）は、.md では `{{root}}` に戻す
+   - .md の 1 行目に、`mark` の行をそのまま書く（前の印の行があれば置き換える）。例:
+     `<!-- plugwiki: 2026-12-18T02:11:10Z の人の編集まで取り込み済み -->`
+   - この印は「この日時までの人の編集を読んで取り込んだ」という意味。印のある版がプラグインから届くと、Wiki はその内容を反映する（印の行はページには出ない）。印が無い・日時が古い版は、人の編集を優先して反映されない
+   - 印は、人の編集を本当に .md に取り込んだときだけ書く（読まずに書くと、人の編集が消える）
+   - 編集の経緯は `GET {{WIKI_URL}}/api/history/<ページ名>` で分かる（誰がいつ編集したか）
+3. 取り込んだことを依頼者に伝える（どのページを、誰の編集から取り込んだか）。そのあとで、頼まれた変更を同じ .md に加えてよい（印があれば、取り込みと変更を一度に出せる）
+4. 人の編集の内容が、プラグインの今の動きと合わない（間違っている）と思ったら、勝手に消さずに依頼者に確認する
+
+リアルタイムのページ（`putPage` で送るもの）は Web では編集できないので、取り込みは要らない。
 
 ### 3. コード
 
@@ -140,8 +181,8 @@ Kotlin でも同じ（`wiki.putPage("ショップ", buildString { ... })`）。
 | メソッド | 動き |
 |:--|:--|
 | `new PlugWikiClient(plugin, root)` | root はこのプラグインのページを置く階層（設定ファイルから読む） |
-| `publishResources()` | jar の `wiki/` のページと画像を送る（起動時に 1 回） |
-| `putPage(名前, 本文)` | ページを作る・丸ごと置き換える。名前は root からの相対名（`""` は root そのもの）。メインスレッドから呼んでよい |
+| `publishResources()` | jar の `wiki/` のページと画像を送る（起動時に 1 回）。人が Wiki で編集したページは上書きしない |
+| `putPage(名前, 本文)` | リアルタイムのページを作る・丸ごと置き換える（Web では編集できないページになる）。名前は root からの相対名（`""` は root そのもの）。メインスレッドから呼んでよい。説明ページには使わない（説明ページは `wiki/` に置く） |
 | `deletePage(名前)` | ページを消す |
 | `putFile(名前, バイト列)` | 画像を送る（png / jpg / gif / webp） |
 | `pageUrl(名前)` | ページの URL（ゲーム内でクリックできるリンクを出すときに。PlugWiki が無ければ null） |
@@ -199,7 +240,8 @@ Kotlin でも同じ（`wiki.putPage("ショップ", buildString { ... })`）。
   - 名前は Material の ID の小文字（`DIAMOND_SWORD` → `:diamond_sword:`、Java では `material.getKey().getKey()`、Kotlin では `material.key.key`）
   - アイテムやブロックの名前の前に付ける（例: `| :diamond_sword: ダイヤの剣 | 100 |`、`:diamond: ×3`）。見出しには付けない
   - 使える名前は `GET {{WIKI_URL}}/api/emoji` の `names` で確かめられる。一覧にない名前は文字のまま表示される
-  - 盾・看板・頭・旗など、ゲームが特別な方法で描くものは絵文字にならない（チェストは使える）
+  - 盾・看板・頭など、ゲームが特別な方法で描くものは絵文字にならない（チェストと旗は使える。旗は無地の色だけ）
+  - リソースパックの独自アイテム（`item_model` が `casino:chips/red` など）は `:名前空間.ID:`（`/` は `.` にする → `:casino.chips.red:`）。Kotlin では `meta.itemModel?.let { "${it.namespace}.${it.key.replace('/', '.')}" }`。使える名前は `/api/emoji` の `packNames`。無ければ普通の名前を使う
 - `#contents` だけの行 → そこに見出しの目次が入る
 - `#ls(階層)` だけの行 → その階層の下のページの一覧が入る
 - `#region` または `#region(タイトル)` から `#endregion` まで → 折りたたみ（それぞれ単独の行に書く）
@@ -212,8 +254,10 @@ Kotlin でも同じ（`wiki.putPage("ショップ", buildString { ... })`）。
 |:--|:--|
 | ページ一覧（JSON: `path` / `title` / `lastModified` / `url`） | `GET {{WIKI_URL}}/api/pages` |
 | ページの本文 | `GET {{WIKI_URL}}/api/pages/ページ名`（`/` で区切った各部分を URL エンコード） |
-| 使える絵文字の名前（JSON: `ready` / `names`） | `GET {{WIKI_URL}}/api/emoji` |
+| 使える絵文字の名前（JSON: `ready` / `names` / `packNames`） | `GET {{WIKI_URL}}/api/emoji` |
 | PlugWikiClient.java | `GET {{WIKI_URL}}/download/PlugWikiClient.java` |
+| 人が編集して、まだ取り込んでいない説明ページ（JSON: `path` / `by` / `at` / `mark` / `pluginPending`） | `GET {{WIKI_URL}}/api/human-edits?root=<root>` |
+| ページの編集記録（JSON: `kind` / `humanEdit` / `history`） | `GET {{WIKI_URL}}/api/history/ページ名` |
 
 ## 今あるページ
 

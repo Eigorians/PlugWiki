@@ -67,6 +67,9 @@ class MarkdownRenderer(
         val headingIds = IdentityHashMap<Heading, String>()
         val tocLists = IdentityHashMap<Node, Unit>()
         val pageLists = IdentityHashMap<Node, Unit>()
+
+        /** 本文に書かれた画像の通し番号（編集画面で、プレビューの画像と本文の `![..](..)` を結び付ける） */
+        var imageIndex = 0
     }
 
     private val state = ThreadLocal<RenderState>()
@@ -249,7 +252,12 @@ class MarkdownRenderer(
             val st = state.get()
             when (node) {
                 is Heading -> st?.headingIds?.get(node)?.let { attributes["id"] = it }
-                is Image -> if (node.destination.startsWith(EMOJI_PREFIX)) attributes["class"] = "mc-emoji"
+                is Image -> if (node.destination.startsWith(EMOJI_PREFIX)) {
+                    attributes["class"] = "mc-emoji"
+                } else {
+                    imageAttributes(attributes)
+                    st?.let { attributes["data-img"] = (it.imageIndex++).toString() }
+                }
                 is BulletList -> when {
                     st?.tocLists?.containsKey(node) == true -> attributes["class"] = "toc"
                     st?.pageLists?.containsKey(node) == true -> attributes["class"] = "pagelist"
@@ -259,7 +267,22 @@ class MarkdownRenderer(
             }
         }
 
+        /** `![説明|200](..)` の大きさ指定を取り出して style にする（説明からは除く） */
+        private fun imageAttributes(attributes: MutableMap<String, String>) {
+            val size = ImageSize.parse(attributes["alt"].orEmpty()) ?: return
+            attributes["alt"] = size.alt
+            attributes["style"] = size.style
+            attributes["class"] = "sized"
+        }
+
         private fun linkAttributes(node: Link, attributes: MutableMap<String, String>) {
+            // 指示書のダウンロードは、案内文とコピーボタンのページへ（前に作ったページのリンクもそのまま使える）
+            if (node.destination == PagePaths.AI_GUIDE_DOWNLOAD || node.destination == PagePaths.AI_PAGE) {
+                attributes.remove("rel")
+                attributes["href"] = PagePaths.AI_PAGE
+                attributes["class"] = "download-button ai-button"
+                return
+            }
             // /download/ へのリンクはダウンロードボタンにする
             if (node.destination.startsWith("/download/")) {
                 attributes.remove("rel")
@@ -366,7 +389,8 @@ private class EmojiPostProcessor(private val exists: (String) -> Boolean) : Post
     }
 
     companion object {
-        private val EMOJI = Regex(""":([A-Za-z0-9_]+):""")
+        /** `:diamond:`、リソースパックのアイテムは `:casino.chips.red:` */
+        private val EMOJI = Regex(""":([A-Za-z0-9_\-]+(?:\.[A-Za-z0-9_\-]+)*):""")
     }
 }
 
@@ -398,5 +422,29 @@ private class RegionRenderer(private val context: HtmlNodeRendererContext) : Nod
         }
         html.tag("/details")
         html.line()
+    }
+}
+
+/**
+ * 画像の大きさ指定。説明の後ろに `|` と大きさを書く。
+ * - `![ボール|200](..)` 横幅 200px（縦は比率どおり）
+ * - `![ボール|50%](..)` 本文の幅の半分
+ * - `![ボール|200x100](..)` 横 200px・縦 100px
+ */
+internal data class ImageSize(val alt: String, val width: Int, val percent: Boolean, val height: Int?) {
+    val style: String
+        get() = if (percent) "width:$width%" else "width:${width}px" + (height?.let { ";height:${it}px" } ?: "")
+
+    companion object {
+        private val PATTERN = Regex("""^(.*?)\s*\|\s*(\d{1,4})\s*(%|px)?(?:\s*[xX×]\s*(\d{1,4})\s*(?:px)?)?\s*$""")
+
+        fun parse(alt: String): ImageSize? {
+            val m = PATTERN.matchEntire(alt) ?: return null
+            val percent = m.groupValues[3] == "%"
+            val w = m.groupValues[2].toInt()
+            if (w <= 0 || (percent && w > 100) || (!percent && w > 4000)) return null
+            val h = m.groupValues[4].takeIf { it.isNotEmpty() && !percent }?.toInt()?.takeIf { it in 1..4000 }
+            return ImageSize(m.groupValues[1], w, percent, h)
+        }
     }
 }

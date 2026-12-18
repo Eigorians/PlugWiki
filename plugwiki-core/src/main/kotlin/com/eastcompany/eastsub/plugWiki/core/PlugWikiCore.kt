@@ -19,10 +19,25 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     private var store = PageStore(config.pagesDir)
 
     @Volatile
+    private var metas = PageMetaStore(config.pagesDir)
+
+    /** Web で書いた下書き（ゲーム内のコマンドで反映する） */
+    internal val drafts = DraftStore()
+
+    /** ページの中身と編集記録を一緒に書き換えるための鍵 */
+    private val writeLock = Any()
+
+    @Volatile
     private var renderer = newRenderer(config)
 
     @Volatile
     private var files = newFileStore(config)
+
+    @Volatile
+    private var inbox = newInbox(config)
+
+    /** URL から画像を取る（テストでは LAN のアドレスも許す） */
+    internal var imageFetcher = ImageFetcher(config.maxFileMb.toLong() * 1024 * 1024)
 
     private var server: WikiServer? = null
     private var menuSync: AtwikiMenuSync? = null
@@ -32,10 +47,20 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
 
     internal fun textures(): McTextures? = textures
 
+    /** リソースパックのアイテムの絵文字（設定にフォルダが無ければ null） */
+    @Volatile
+    private var packEmoji: ResourcePackEmoji? = null
+
+    internal fun packEmoji(): ResourcePackEmoji? = packEmoji
+
     @Synchronized
     fun start() {
         if (config.mcEmoji) {
             textures = McTextures(config.resolvedTexturesDir, config.minecraftVersion, log).also { it.start() }
+        }
+        if (config.resourcePackDirs.isNotEmpty()) {
+            packEmoji = ResourcePackEmoji(config.resourcePackDirs, config.resolvedPackEmojiDir, log, { textures }, ::publishPackEmojiPage)
+                .also { it.start() }
         }
         if (store.isEmpty()) {
             DefaultPages.install(store)
@@ -59,6 +84,8 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         menuSync = null
         textures?.stop()
         textures = null
+        packEmoji?.stop()
+        packEmoji = null
         server?.stop()
         server = null
     }
@@ -69,8 +96,11 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         stop()
         config = newConfig
         store = PageStore(newConfig.pagesDir)
+        metas = PageMetaStore(newConfig.pagesDir)
         renderer = newRenderer(newConfig)
         files = newFileStore(newConfig)
+        inbox = newInbox(newConfig)
+        imageFetcher = ImageFetcher(newConfig.maxFileMb.toLong() * 1024 * 1024)
         start()
     }
 
@@ -80,9 +110,19 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
 
     override fun getPage(path: String): String? = PagePaths.normalize(path)?.let { store.read(it) }
 
-    override fun putPage(path: String, markdown: String) = store.write(PagePaths.require(path), markdown)
+    /** プラグインがデータから作るページ（送るたびに丸ごと置き換わる） */
+    override fun putPage(path: String, markdown: String) {
+        write(path, markdown, Source.LIVE, null)
+    }
 
-    override fun deletePage(path: String): Boolean = PagePaths.normalize(path)?.let { store.delete(it) } ?: false
+    /** プラグインに同梱した説明ページ（人の編集があればそちらを優先） */
+    override fun publishPage(path: String, markdown: String) {
+        write(path, markdown, Source.RESOURCE, null)
+    }
+
+    override fun deletePage(path: String): Boolean = PagePaths.normalize(path)?.let { p ->
+        synchronized(writeLock) { store.delete(p).also { if (it) metas.remove(p) } }
+    } ?: false
 
     override fun listPages(): List<PageInfo> =
         store.list()
@@ -102,6 +142,181 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
 
     internal fun fileStore(): FileStore = files
 
+    internal fun inbox(): ImageInbox = inbox
+
+    // ---- 画像の一時置き場 ----
+
+    data class ImageResult(val ok: Boolean, val message: String, val url: String? = null)
+
+    /**
+     * ゲーム内の `/plugwiki image <名前> <URL>`。URL から画像を取って一時置き場に置く（通信するので、メインスレッドで呼ばない）。
+     * @param by 実行したプレイヤー（一時置き場のフォルダになる）
+     */
+    fun addImage(name: String, url: String, by: String): ImageResult {
+        if (ImageInbox.cleanName(name) == null) return ImageResult(false, "名前に使える文字がありません: $name")
+        return try {
+            val data = imageFetcher.fetch(url)
+            val e = inbox.add(data, by, name, url)
+            ImageResult(
+                true,
+                "一時置き場に「${e.name}」を入れました（${inbox.ttlHours} 時間で消えます）。" +
+                    "Wiki の編集画面で右クリック →「画像を貼る」から選べます",
+                config.baseUrl + e.url,
+            )
+        } catch (e: IllegalArgumentException) {
+            ImageResult(false, e.message ?: "画像を入れられませんでした")
+        }
+    }
+
+    /** 本文で使っている一時画像のうち、置き場に無いもの（無ければ null） */
+    internal fun missingInboxImage(text: String): String? = ImageInbox.REFERENCE.findAll(text)
+        .map { m -> runCatching { java.net.URLDecoder.decode(m.groupValues[1].replace("+", "%2B"), Charsets.UTF_8) }.getOrDefault(m.groupValues[1]) }
+        .firstOrNull { inbox.get(it) == null }
+
+    /**
+     * 本文の中の一時画像（/inbox/...）を、ページのファイル（/files/<ページ名>/<名前>.png）として本保存し、リンクを書き換える。
+     * 期限切れで消えている画像があればエラーにする。
+     */
+    private fun promoteInboxImages(path: String, text: String): Result<String> {
+        val replacements = mutableMapOf<String, String>()
+        for (m in ImageInbox.REFERENCE.findAll(text)) {
+            val encoded = m.groupValues[1]
+            if (encoded in replacements) continue
+            val key = runCatching { java.net.URLDecoder.decode(encoded.replace("+", "%2B"), Charsets.UTF_8) }.getOrDefault(encoded)
+            val entry = inbox.get(key)
+                ?: return Result.failure(IllegalStateException("下書きで使っている一時画像「$key」が消えています（${inbox.ttlHours} 時間で消えます）。もう一度 /plugwiki image で入れて、貼り直してください"))
+            val data = inbox.read(entry) ?: return Result.failure(IllegalStateException("一時画像「$key」を読めません"))
+            // 同じ名前の別の画像がページにあれば、番号を付けて分ける
+            var target = "$path/${entry.name}.${entry.ext}"
+            var n = 2
+            while (files.read(target)?.contentEquals(data) == false) target = "$path/${entry.name}_${n++}.${entry.ext}"
+            files.write(target, data)
+            replacements[encoded] = PagePaths.fileUrlPath(target)
+        }
+        if (replacements.isEmpty()) return Result.success(text)
+        return Result.success(ImageInbox.REFERENCE.replace(text) { m -> replacements[m.groupValues[1]] ?: m.value })
+    }
+
+    // ---- 編集記録 ----
+
+    /** 書き込んだか、人の編集を優先して書き込まなかったか */
+    enum class WriteResult { WRITTEN, UNCHANGED, KEPT_HUMAN_EDIT }
+
+    /**
+     * ページを書き込み、誰が書いたかを記録する。
+     * - LIVE: いつでも上書きする
+     * - RESOURCE: 人の編集があれば書き込まず、新しい内容を [PageMeta.pluginPending] に取っておく。
+     *   人の編集と同じ中身が届いたら「取り込まれた」とみなし、また普通に更新する
+     * - HUMAN: 書き込み、プラグインの説明ページなら人の編集として記録する
+     */
+    internal fun write(path: String, text: String, source: Source, by: String?, now: Instant = Instant.now()): WriteResult {
+        val p = PagePaths.require(path)
+        synchronized(writeLock) {
+            val current = store.read(p)
+            val currentHash = current?.let(PageMetaStore::hash)
+            val newHash = PageMetaStore.hash(text)
+            var meta = metas.get(p) ?: PageMeta()
+            val history = meta.history.toMutableList()
+            fun note(s: Source, who: String?, n: String) { history += PageMeta.HistoryEntry(now, s, who, n) }
+
+            when (source) {
+                Source.LIVE -> {
+                    store.write(p, text)
+                    // 自動更新は頻繁なので、続いたら 1 件にまとめる
+                    if (history.lastOrNull()?.source == Source.LIVE) history.removeLast()
+                    note(Source.LIVE, null, "プラグインが自動で更新")
+                    metas.update(p) { meta.copy(kind = Source.LIVE, hash = newHash, humanEdit = null, pluginPending = null, history = history) }
+                    return if (currentHash == newHash) WriteResult.UNCHANGED else WriteResult.WRITTEN
+                }
+
+                Source.RESOURCE -> {
+                    // 「○○の人の編集まで取り込み済み」の印は取り除いて保存する（ページには出さない）
+                    val (body, mergedUpTo) = MergeMark.parse(text)
+                    val bodyHash = PageMetaStore.hash(body)
+                    // 記録した後にファイルが手で直されていたら、それも人の編集とみなす
+                    if (current != null && meta.hash != null && currentHash != meta.hash && meta.humanEdit == null) {
+                        note(Source.HUMAN, "ファイル", "ファイルを直接編集")
+                        meta = meta.copy(humanEdit = PageMeta.HumanEdit("ファイル", MergeMark.truncate(now)))
+                    }
+                    val human = meta.humanEdit
+                    if (human != null) {
+                        when {
+                            // 人の編集と同じ中身が届いた
+                            currentHash == bodyHash -> {
+                                note(Source.RESOURCE, null, "人の編集を取り込んだ版が届いた（ここからはプラグインの内容で更新）")
+                                metas.update(p) { meta.copy(kind = Source.RESOURCE, hash = bodyHash, humanEdit = null, pluginPending = null, history = history) }
+                                return WriteResult.UNCHANGED
+                            }
+                            // 最後の人の編集まで読んで取り込んだ、という印がある → その内容（取り込んだうえでの変更も含む）を反映する
+                            mergedUpTo != null && !mergedUpTo.isBefore(MergeMark.truncate(human.at)) -> {
+                                store.write(p, body)
+                                note(Source.RESOURCE, null, "${human.by} さんの編集（${MergeMark.format(human.at)}）を取り込んだ版で更新")
+                                metas.update(p) { meta.copy(kind = Source.RESOURCE, hash = bodyHash, humanEdit = null, pluginPending = null, history = history) }
+                                return WriteResult.WRITTEN
+                            }
+                            else -> {
+                                if (meta.pluginPending?.let(PageMetaStore::hash) != bodyHash) {
+                                    note(Source.RESOURCE, null, "プラグインの新しい版が届いたが、人の編集を優先して反映していない")
+                                }
+                                metas.update(p) { meta.copy(kind = Source.RESOURCE, pluginPending = body, history = history) }
+                                return WriteResult.KEPT_HUMAN_EDIT
+                            }
+                        }
+                    }
+                    store.write(p, body)
+                    if (currentHash != bodyHash) note(Source.RESOURCE, null, if (current == null) "プラグインが作成" else "プラグインが更新")
+                    metas.update(p) { meta.copy(kind = Source.RESOURCE, hash = bodyHash, pluginPending = null, history = history) }
+                    return if (currentHash == bodyHash) WriteResult.UNCHANGED else WriteResult.WRITTEN
+                }
+
+                Source.HUMAN -> {
+                    store.write(p, text)
+                    note(Source.HUMAN, by, if (current == null) "作成" else "編集")
+                    val human = if (meta.kind == Source.RESOURCE) PageMeta.HumanEdit(by ?: "不明", MergeMark.truncate(now)) else meta.humanEdit
+                    metas.update(p) { meta.copy(hash = newHash, humanEdit = human, history = history) }
+                    return if (currentHash == newHash) WriteResult.UNCHANGED else WriteResult.WRITTEN
+                }
+            }
+        }
+    }
+
+    internal fun meta(path: String): PageMeta? = metas.get(path)
+
+    /** 人が編集して、プラグインがまだ取り込んでいない説明ページ（prefix で絞れる） */
+    internal fun humanEdits(prefix: String? = null): List<Pair<String, PageMeta>> =
+        metas.all().filter { (path, m) ->
+            m.humanEdit != null && (prefix.isNullOrBlank() || path == prefix || path.startsWith("$prefix/"))
+        }.toList().sortedBy { it.first }
+
+    /** Web で編集できないときは、その理由 */
+    internal fun notEditableReason(path: String): String? = when {
+        PagePaths.isSpecial(path) -> "「_」で始まる特別なページは、Web からは編集できません"
+        metas.get(path)?.kind == Source.LIVE -> "このページはプラグインがゲーム内のデータから自動で作っているので、編集しても次の更新で消えます"
+        else -> null
+    }
+
+    // ---- 下書き ----
+
+    data class ApplyResult(val ok: Boolean, val message: String, val path: String? = null, val url: String? = null)
+
+    /** Web で書いた下書きを、ゲーム内でコマンドを実行した人の名前で反映する */
+    fun applyDraft(code: String, by: String): ApplyResult {
+        val draft = drafts.take(code)
+            ?: return ApplyResult(false, "下書き「${DraftStore.normalizeCode(code)}」が見つかりません（期限切れか、番号の間違い、使用済み）")
+        notEditableReason(draft.path)?.let { return ApplyResult(false, it) }
+        synchronized(writeLock) {
+            val currentHash = store.read(draft.path)?.let(PageMetaStore::hash)
+            if (currentHash != draft.baseHash) {
+                return ApplyResult(false, "書いている間に「${draft.path}」が変更されました。編集画面を開き直して、もう一度書いてください", draft.path)
+            }
+            val text = promoteInboxImages(draft.path, draft.text).getOrElse {
+                return ApplyResult(false, it.message ?: "画像を保存できませんでした", draft.path)
+            }
+            write(draft.path, text, Source.HUMAN, by)
+        }
+        return ApplyResult(true, "「${draft.path}」に反映しました", draft.path, pageUrl(draft.path))
+    }
+
     // ---- 表示用 ----
 
     internal data class RenderedPage(val path: String, val title: String, val html: String, val lastModified: Instant)
@@ -118,7 +333,8 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
      * {{WIKI_URL}} / {{WIKI_TITLE}} / {{PAGES}} を埋める。API キーは入れない。
      */
     internal fun aiGuide(): String {
-        val template = store.read(PagePaths.AI_GUIDE) ?: DefaultPages.aiGuideTemplate()
+        // GitHub で読まれたときだけの説明（{{WIKI_URL}} の読み替えなど）は、この Wiki から配るときは消す
+        val template = aiGuideTemplate().replace(GITHUB_ONLY, "")
         val pages = listPages().sortedBy { it.path }
             .joinToString("\n") { "- `${it.path}` … ${it.title}" }
             .ifEmpty { "（まだありません）" }
@@ -128,6 +344,70 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
             .replace("{{PLUGIN_JAR}}", pluginJar()?.let { "`${config.baseUrl}${PagePaths.PLUGIN_JAR_DOWNLOAD}`（この Wiki と同じ版）か `${PagePaths.GITHUB_RELEASE_JAR}`" }
                 ?: "`${PagePaths.GITHUB_RELEASE_JAR}`")
             .replace("{{PAGES}}", pages)
+            .replace("{{GUIDE_VERSION}}", aiGuideVersion())
+            .replace("{{CLIENT_VERSION}}", clientVersion() ?: "?")
+    }
+
+    /**
+     * AI に貼る短い案内文。指示書は URL から全文を取らせる（いつも最新を読むので、版がずれない）。
+     */
+    internal fun aiBootstrap(): String {
+        val url = config.baseUrl + PagePaths.AI_GUIDE_RAW
+        val main = """
+            |Wiki「${config.title}」${if (config.title == "PlugWiki") "" else "（PlugWiki）"}に、このプラグインを対応させてください。
+            |Wiki の URL: ${config.baseUrl}
+            |手順は指示書にあります。次のコマンドで指示書の全文をそのまま取得して読み、その「進め方」に従ってください。
+            |Web を読む機能は内容を要約することがあるので使わず、コマンドで全文を取ってください。
+            |
+            |curl -s $url
+            |
+            |（Windows の PowerShell では curl.exe -s $url）
+        """.trimMargin()
+        // Wiki が独自の指示書（_aiguide）を使っているときは、GitHub の共通版は中身が違うので出さない
+        val github = githubGuideUrl() ?: return main
+        return main + "\n\n" + """
+            |上の URL から取得できないとき（Wiki が止まっている、http や 8080 番に繋げないなど）は、GitHub にある共通版を取って従ってください。
+            |共通版は、どの Wiki でも使えるように URL などが目印のまま書いてあります。先頭の説明に従って、上の Wiki の URL に読み替えてください。
+            |
+            |curl -s $github
+        """.trimMargin()
+    }
+
+    /** GitHub にある、この jar と同じ版の指示書（独自の _aiguide を使っているときは null） */
+    internal fun githubGuideUrl(): String? =
+        if (store.read(PagePaths.AI_GUIDE) != null) null else PagePaths.githubGuideUrl(DefaultPages.githubRef)
+
+    /**
+     * ダウンロード用の指示書。案内文の下に、取得できないとき用の現在版を付ける
+     * （http の URL を読めない・コマンドを使えない AI でも、添付すれば進められる）。
+     */
+    internal fun aiGuideBundle(now: Instant = Instant.now()): String {
+        val date = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd").format(now.atZone(java.time.ZoneId.systemDefault()))
+        return buildString {
+            append("# ${config.title} 連携ガイド（AI 向け）の読み方\n\n")
+            append(aiBootstrap()).append("\n\n")
+            append("どちらからも取得できない場合（ネットワークが使えない、コマンドを使えないなど）だけ、")
+            append("下に付けた現在版（版 ${aiGuideVersion()}、$date 時点）に従ってください。")
+            append("取得できた場合は、下の現在版は古い可能性があるので読まずに、取得した方に従ってください。\n\n")
+            append("----- ここから現在版 -----\n\n")
+            append(aiGuide())
+        }
+    }
+
+    private fun aiGuideTemplate(): String = store.read(PagePaths.AI_GUIDE) ?: DefaultPages.aiGuideTemplate()
+
+    /**
+     * 指示書の版。ひな形の中身から作るので、文面が変わったときだけ変わる
+     * （「今あるページ」の一覧や URL が変わっても変わらない）。
+     */
+    internal fun aiGuideVersion(): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(aiGuideTemplate().replace("\r\n", "\n").toByteArray(Charsets.UTF_8))
+            .take(4).joinToString("") { "%02x".format(it) }
+
+    /** 配っている PlugWikiClient.java の VERSION */
+    internal fun clientVersion(): String? = DefaultPages.clientSource()?.let {
+        Regex("""VERSION\s*=\s*"([^"]+)"""").find(it)?.groupValues?.get(1)
     }
 
     /** 配れる PlugWiki 本体の jar（Paper で動いているときだけ） */
@@ -135,6 +415,9 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         config.pluginJar?.takeIf { java.nio.file.Files.isRegularFile(it) && it.fileName.toString().endsWith(".jar") }
 
     internal fun pageExists(path: String): Boolean = store.find(path) != null
+
+    /** 下書きのプレビュー用 */
+    internal fun renderText(text: String): MarkdownRenderer.Rendered = renderer.render(text, takeTitle = true)
 
     internal fun renderPage(path: String): RenderedPage? {
         val text = store.read(path) ?: return null
@@ -158,13 +441,64 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     private fun titleOf(path: String, text: String?): String =
         text?.let(MarkdownRenderer::extractTitle) ?: defaultTitle(path)
 
+    /** リソースパックの絵文字を全部並べたページを作る（中身が変わったときだけ書く） */
+    private fun publishPackEmojiPage(packs: ResourcePackEmoji) {
+        val names = packs.names()
+        if (names.isEmpty() && packs.failedNames().isEmpty()) return
+        val md = packEmojiPage(names, packs.failedNames(), packs.packNames())
+        if (store.read(PagePaths.PACK_EMOJI) == md) return
+        try {
+            putPage(PagePaths.PACK_EMOJI, md)
+            log.info("「{}」のページを作りました（{} 個）", PagePaths.PACK_EMOJI, names.size)
+        } catch (e: Exception) {
+            log.warn("「{}」のページを作れませんでした", PagePaths.PACK_EMOJI, e)
+        }
+    }
+
     private fun defaultTitle(path: String): String =
         if (path == PagePaths.INDEX) "トップページ" else path.substringAfterLast('/')
 
     private fun newFileStore(c: WikiConfig) = FileStore(c.resolvedFilesDir, c.maxFileMb.toLong() * 1024 * 1024)
 
+    private fun newInbox(c: WikiConfig) = ImageInbox(c.resolvedInboxDir, c.maxFileMb.toLong() * 1024 * 1024)
+
     private fun newRenderer(c: WikiConfig) =
-        MarkdownRenderer(c.allowHtml, pageExists = { pageExists(it) }, emojiExists = { textures?.has(it) == true },
+        MarkdownRenderer(c.allowHtml, pageExists = { pageExists(it) }, emojiExists = { textures?.has(it) == true || packEmoji?.has(it) == true },
             pagePaths = { store.list().map { it.path }.filterNot(PagePaths::isSpecial) },
         )
+}
+
+/** 指示書のひな形のうち、GitHub で読まれたときだけ要る部分 */
+private val GITHUB_ONLY = Regex("""<!-- github-only -->[\s\S]*?<!-- /github-only -->\s*""")
+
+/** リソースパックの絵文字のページの本文（名前空間ごとに、2 列の表で並べる（名前が長いので）） */
+internal fun packEmojiPage(names: List<String>, failed: List<String>, packs: List<String>): String = buildString {
+    appendLine("# ${PagePaths.PACK_EMOJI}")
+    appendLine()
+    appendLine("このページは、サーバーのリソースパックから PlugWiki が自動で作っています（リソースパックが変わると作り直すので、編集はできません）。")
+    appendLine()
+    appendLine("本文に `:名前空間.ID:` と書くと、そのアイテムの絵文字になります" +
+        (names.firstOrNull()?.let { "（例: `:$it:` → :$it:）" } ?: "") + "。[絵文字一覧](/emoji) ではクリックで名前をコピーできます。")
+    appendLine()
+    appendLine("全 ${names.size} 個（リソースパック: ${packs.joinToString("、")}）")
+    appendLine()
+    appendLine("#contents")
+    for ((ns, list) in names.groupBy { it.substringBefore('.') }) {
+        appendLine()
+        appendLine("## $ns（${list.size}）")
+        appendLine()
+        appendLine("| | |")
+        appendLine("|:--|:--|")
+        list.chunked(2).forEach { row ->
+            appendLine("| " + (row + List(2 - row.size) { "" }).joinToString(" | ") { if (it.isEmpty()) "" else ":$it: `$it`" } + " |")
+        }
+    }
+    if (failed.isNotEmpty()) {
+        appendLine()
+        appendLine("## 描けなかったアイテム（${failed.size}）")
+        appendLine()
+        appendLine("ゲームのプログラムが特別に描くもの（`builtin/entity` など）や、画像やモデルが見つからないものです。本文に書いても文字のまま表示されます。")
+        appendLine()
+        failed.forEach { appendLine("- `$it`") }
+    }
 }

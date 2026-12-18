@@ -42,8 +42,21 @@ internal object DefaultPages {
             ?.use { it.readBytes().toString(Charsets.UTF_8) }
             .orEmpty()
 
-    fun css(): String =
-        DefaultPages::class.java.getResourceAsStream("/plugwiki/static/wiki.css")
+    /** この jar の版（gradle.properties の version） */
+    val version: String by lazy {
+        val p = java.util.Properties()
+        DefaultPages::class.java.getResourceAsStream("/plugwiki/build.properties")?.use { p.load(it) }
+        p.getProperty("version")?.takeUnless { it.startsWith("@") } ?: "dev"
+    }
+
+    /** GitHub で、この版の指示書があるところ。リリース版はタグ（v1.0.0）、開発版は master */
+    val githubRef: String
+        get() = if (version.endsWith("SNAPSHOT") || version == "dev") "master" else "v$version"
+
+    fun css(): String = static("wiki.css")
+
+    fun static(name: String): String =
+        DefaultPages::class.java.getResourceAsStream("/plugwiki/static/$name")
             ?.use { it.readBytes().toString(Charsets.UTF_8) }
             .orEmpty()
 }

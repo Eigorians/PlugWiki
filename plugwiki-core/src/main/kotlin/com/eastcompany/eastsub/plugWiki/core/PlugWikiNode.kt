@@ -26,7 +26,7 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
 
     private fun create(c: WikiConfig): PlugWikiApi = when (c.mode) {
         WikiConfig.Mode.SERVER -> PlugWikiCore(c, log)
-        WikiConfig.Mode.RELAY -> RelayWiki(c.relayUrl, c.apiKey, log, c.relayRetrySeconds)
+        WikiConfig.Mode.RELAY -> RelayWiki(c.relayUrl, c.apiKey, log, c.relayRetrySeconds, c.publicUrl)
     }
 
     @Synchronized
@@ -59,7 +59,7 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
 
     /** ゲーム内に出す Wiki の URL */
     val publicBaseUrl: String
-        get() = relay?.baseUrl ?: config.baseUrl
+        get() = relay?.linkBaseUrl ?: config.baseUrl
 
     val isRunning: Boolean
         get() = core?.isRunning ?: (relay != null)
@@ -80,6 +80,21 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     // ---- PlugWikiApi（今のモードに渡す） ----
     override fun getPage(path: String): String? = current.getPage(path)
     override fun putPage(path: String, markdown: String) = current.putPage(path, markdown)
+    override fun publishPage(path: String, markdown: String) = current.publishPage(path, markdown)
+
+    /** Web で書いた下書きを反映する（中継モードではメインに問い合わせるので、メインスレッドで呼ばない） */
+    fun applyDraft(code: String, by: String): PlugWikiCore.ApplyResult = when (val w = current) {
+        is PlugWikiCore -> w.applyDraft(code, by)
+        is RelayWiki -> w.applyDraft(code, by)
+        else -> PlugWikiCore.ApplyResult(false, "下書きを反映できません")
+    }
+    /** `/plugwiki image <名前> <URL>`：画像を一時置き場に入れる（通信するので、メインスレッドで呼ばない） */
+    fun addImage(name: String, url: String, by: String): PlugWikiCore.ImageResult = when (val w = current) {
+        is PlugWikiCore -> w.addImage(name, url, by)
+        is RelayWiki -> w.addImage(name, url, by)
+        else -> PlugWikiCore.ImageResult(false, "画像を入れられません")
+    }
+
     override fun deletePage(path: String): Boolean = current.deletePage(path)
     override fun listPages(): List<PageInfo> = current.listPages()
     override fun pageUrl(path: String): String = current.pageUrl(path)

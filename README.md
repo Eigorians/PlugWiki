@@ -88,17 +88,54 @@ wiki.putPage("MyPlugin/ネットワーク", markdown)
 
 ```yaml
 mode: relay
-relay-url: "https://wiki.example.com"   # メインの public-url
+relay-url: "https://wiki.example.com"   # メインと同じマシンなら "http://localhost:8080"
+public-url: "https://wiki.example.com"  # ゲーム内に出すリンク（空なら relay-url）
 api-key: "メインの api-key"
 ```
 
 メインに届かない間の書き込みは覚えておき、`relay-retry-seconds` ごとに送り直します（同じページは最新の内容だけ。サーバーを止めると送信待ちは消えます）。
+
+## ページの編集
+
+各ページの「編集」から Web で書き、「下書きを保存」すると 6 文字の番号が出ます。マイクラにログインして `/plugwiki apply <番号>` を実行すると、その人の名前でページに反映されます（荒らし対策。下書きは 30 分で消えます）。
+
+| ページの種類 | 編集 | プラグインが送ってきたとき |
+|:--|:--|:--|
+| プラグインの説明ページ（`wiki/*.md` を `publishResources` で送ったもの） | できる | 人の編集があれば上書きしない（新しい版は取っておく）。`<!-- plugwiki: <人の編集の日時> の人の編集まで取り込み済み -->` の印がある版（または人の編集と同じ内容）が届いたら、それを反映する |
+| リアルタイムのページ（`putPage` で送ったもの） | できない | いつも上書き |
+| 人が作ったページ | できる | — |
+
+編集画面は左が本文、右がプレビューです。画像はマイクラで `/plugwiki image <名前> <URL>`（imgur などの https の直リンク）を実行して一時置き場（プレイヤーごとのフォルダ、24 時間で消える）に入れ、編集画面の「画像を貼る」（本文の右クリックでも出る）からプレイヤーごとの一覧で選んで貼ります。プレビューの画像を左右にドラッグすると、大きさ（`![説明|200](...)`）が変わります。反映（apply）すると、使った画像が `/files/<ページ名>/<名前>.png` に保存されます。サーバーは URL から画像を取るので、https・公開アドレスだけを受け付けます（localhost や LAN には取りに行きません）。
+
+ページの「編集記録」で、誰がいつ編集したかを見られます。AI は `GET /api/human-edits?root=<階層>` で人の編集を見つけ、プラグインの `wiki/*.md` に取り込みます（指示書に手順があります）。
 
 ## Minecraft の絵文字
 
 本文に `:diamond:` のように書くと、Minecraft のアイテム・ブロックの画像が文字の大きさで表示されます（名前は Material の ID の小文字）。使える名前は `/emoji` で一覧できます。
 
 画像はリポジトリには含めません。初回起動時に Mojang の公式配布元からサーバーと同じバージョンのクライアント jar を取得し、`item` と `block` の画像だけを `plugins/PlugWiki/textures/<バージョン>/` に取り出します（jar は消します）。取得は裏で行うので起動は遅くならず、2 回目以降はダウンロードしません。`config.yml` の `mc-emoji: false` で無効にできます。
+
+### リソースパックのアイテム
+
+サーバーのリソースパックにあるアイテム（`assets/<名前空間>/items/<ID>.json`、`item_model` で使うもの）も絵文字にできます。書き方は `:名前空間.ID:` です（`casino:chips/red` → `:casino.chips.red:`）。
+
+- `plugins/PlugWiki/resourcepacks` と `plugins/PlugWiki/addon` に入れた **`.zip`** を読みます（展開したフォルダは読みません）。フォルダが無ければ作ります。読む場所は `config.yml` の `resource-pack-dirs` で変えられます（上が優先。`[]` で無効）
+- `resourcepacks` は、シンボリックリンクでサーバーのリソースパックの zip がある場所につないでも構いません
+- PlugWiki は zip を**読むだけ**で、何も書き込みません。描いた絵は `plugins/PlugWiki/pack-emoji/` に保存します
+- 起動時に裏で名前の一覧を作り、全部の絵を用意します（Web サーバーの起動は待たせません）。描いた絵は保存して次からはそれを使うので、2 回目からはほとんど時間がかかりません。パックが変わったとき（ファイルの大きさや更新日時が変わったとき）だけ描き直します
+- 用意が済むと、全部の絵文字を名前空間ごとに表で並べたページ「リソースパックの絵文字」を自動で作ります（パックが変わると作り直します。編集はできません）。描けなかったアイテムもそのページの最後に並びます
+- 複数のモデルを重ねるもの（`composite`）は重ねて描き、条件で変わるもの（`select` など）はインベントリでの見た目かふだんの見た目を描きます
+- 立体のモデル（`elements`）は、インベントリと同じ向き（`display.gui`）で描きます
+- `minecraft` の名前空間のアイテムはゲームの絵文字のまま（パックで変えない）です。古い形式（`custom_model_data` の `overrides`）には対応していません
+
+```powershell
+# 既にできた空の resourcepacks フォルダを消してから、zip のある場所につなぐ
+New-Item -ItemType SymbolicLink -Path plugins\PlugWiki\resourcepacks -Target D:\server\resourcepacks
+```
+
+```sh
+ln -s /srv/minecraft/resourcepacks plugins/PlugWiki/resourcepacks
+```
 
 ## HTTP API
 
@@ -111,13 +148,22 @@ api-key: "メインの api-key"
 | PUT | `/api/pages/{ページ名}` | 作成・上書き（本文を Markdown で送る）。作成は 201、上書きは 204 |
 | DELETE | `/api/pages/{ページ名}` | 削除 |
 | GET | `/api/files` | 画像の一覧（JSON） |
-| GET | `/api/emoji` | 使える絵文字の名前（JSON: `ready` / `version` / `names`） |
+| GET | `/api/emoji` | 使える絵文字の名前（JSON: `ready` / `version` / `names`、リソースパックのアイテムは `packNames`） |
 | PUT | `/api/files/{ファイル名}` | 画像を送る（png / jpg / gif / webp、1 枚 5 MB まで） |
 | DELETE | `/api/files/{ファイル名}` | 画像を削除 |
 | GET | `/download/PlugWiki.jar` | PlugWiki 本体の jar（Paper で動いているときだけ。連携するプラグインのテストサーバー用） |
 | GET | `/download/PlugWikiClient.java` | 各プラグインにコピーする送信用のソース |
+| GET | `/api/human-edits?root=<階層>` | 人が編集して、プラグインがまだ取り込んでいない説明ページ |
+| GET | `/api/history/<ページ名>` | ページの編集記録 |
+| GET | `/api/inbox` | 一時置き場の画像（`player` / `name` / `url` / `at`、新しい順） |
+| POST | `/api/images` | 一時置き場に画像を入れる（要キー。JSON `name` / `url` / `by`。中継モードのサーバーが使う） |
+| GET | `/api/ai-guide/version` | 指示書と PlugWikiClient.java の今の版（AI が手元の指示書が最新か確かめる） |
 | GET | `/download/plugwiki-api.jar` | 他プラグイン用の API の jar |
-| GET | `/download/ai-guide.md` | AI 向けの連携ガイド |
+| GET | `/ai` | AI に貼る案内文（コピーボタン付き）。AI はこの文に従って、下の全文を curl で取る |
+| GET | `/ai-guide.md` | AI 向けの連携ガイドの全文（いつも最新。ブラウザでもそのまま読める） |
+| GET | `/download/ai-guide.md` | 案内文＋取得できないとき用の現在版（URL を読めない AI に添付する） |
+
+AI に貼る文には、Wiki に届かないとき用に GitHub の共通版（`raw.githubusercontent.com/Eigorians/PlugWiki/<版>/plugwiki-core/src/main/resources/plugwiki/ai-guide.md`）も書かれます。リリース版の jar はタグ `v<version>`、開発版（`-SNAPSHOT`）は `master` を指すので、リリースするときは `gradle.properties` の `version` とタグを合わせてください。
 
 画像は `plugins/PlugWiki/files` に保存され、`/files/{ファイル名}` で配信されます。ページには `![説明](/files/サッカー/ball.png)` と書いて貼ります。SVG はスクリプトを含められるため受け付けません。
 
@@ -134,6 +180,8 @@ Windows の curl は、コマンドラインに直接書いた日本語を Shift
 | `/plugwiki`（`/wiki`） | 誰でも | Wiki の URL をクリックできる形で表示 |
 | `/plugwiki status` | `plugwiki.admin` | 起動状態とページ数 |
 | `/plugwiki reload` | `plugwiki.admin` | config.yml を読み直して再起動 |
+| `/plugwiki apply <番号>` | `plugwiki.edit`（初期値: 全員） | Web で書いた下書きを、自分の名前でページに反映 |
+| `/plugwiki image <名前> <URL>` | `plugwiki.edit`（初期値: 全員） | URL の画像を一時置き場に入れる（編集画面の「画像を貼る」で選べる） |
 
 Velocity 版では、バックエンドの Paper 版と区別するために `/vwiki`、`/vwiki status`、`/vwiki reload` です（権限は同じ `plugwiki.admin`）。
 

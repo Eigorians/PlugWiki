@@ -25,6 +25,14 @@ interface PlugWikiApi {
      */
     fun putPage(path: String, markdown: String)
 
+    /**
+     * プラグインに同梱した説明ページを送る（起動時に送るもの）。
+     * [putPage] と違い、Wiki で人が編集していればそちらを優先し、上書きしない。
+     * 人の編集を取り込んだ内容（今のページと同じ中身、または
+     * `<!-- plugwiki: <人の編集の日時> の人の編集まで取り込み済み -->` の印がある内容）を送ると、反映される。
+     */
+    fun publishPage(path: String, markdown: String) = putPage(path, markdown)
+
     /** ページを削除する。削除したら true。 */
     fun deletePage(path: String): Boolean
 

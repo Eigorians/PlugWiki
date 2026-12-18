@@ -108,4 +108,27 @@ class RelayTest {
             node.stop(); main.stop()
         }
     }
+
+    /** 同じマシンなら送り先は localhost、プレイヤーに見せるリンクは public-url */
+    @Test
+    fun linksUsePublicUrl() {
+        val port = freePort()
+        val main = main(port).also { it.start() }
+        val node = PlugWikiNode(
+            WikiConfig(mode = WikiConfig.Mode.RELAY, relayUrl = "http://127.0.0.1:$port", apiKey = "main-key",
+                publicUrl = "https://wiki.example.com/", pagesDir = Files.createTempDirectory("plugwiki-relay"), mcEmoji = false),
+            log,
+        )
+        node.start()
+        try {
+            node.putPage("中継2", "ok")
+            waitUntil { main.getPage("中継2") != null }
+            assertEquals("https://wiki.example.com", node.publicBaseUrl)
+            assertTrue(node.pageUrl("中継2").startsWith("https://wiki.example.com/pages/"))
+            assertTrue(node.fileUrl("a.png").startsWith("https://wiki.example.com/files/"))
+            assertTrue(node.statusLine().contains("http://127.0.0.1:$port"))
+        } finally {
+            node.stop(); main.stop()
+        }
+    }
 }

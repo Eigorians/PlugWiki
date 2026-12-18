@@ -8,16 +8,28 @@ import kotlin.text.Charsets.UTF_8
 object PagePaths {
     const val INDEX = "index"
     const val MENU = "_menu"
+    /** リソースパックの絵文字を全部並べたページ（読み込むたびに自動で作る） */
+    const val PACK_EMOJI = "リソースパックの絵文字"
     const val RIGHT_MENU = "_rightmenu"
     /** あればダウンロード用の AI 指示書のひな形として使う */
     const val AI_GUIDE = "_aiguide"
     const val AI_GUIDE_DOWNLOAD = "/download/ai-guide.md"
+    /** 指示書の全文（ブラウザや curl でそのまま表示する。AI はここから最新版を取る） */
+    const val AI_GUIDE_RAW = "/ai-guide.md"
+    /** AI に貼る案内文とコピーボタンのページ */
+    const val AI_PAGE = "/ai"
+    /** 指示書と PlugWikiClient.java の版（AI が手元の指示書が最新か確かめる） */
+    const val AI_GUIDE_VERSION = "/api/ai-guide/version"
     const val API_JAR_DOWNLOAD = "/download/plugwiki-api.jar"
     const val CLIENT_DOWNLOAD = "/download/PlugWikiClient.java"
     /** PlugWiki 本体の jar（連携するプラグインのテストサーバー用） */
     const val PLUGIN_JAR_DOWNLOAD = "/download/PlugWiki.jar"
     /** GitHub の最新リリースの jar */
     const val GITHUB_RELEASE_JAR = "https://github.com/Eigorians/PlugWiki/releases/latest/download/PlugWiki.jar"
+
+    /** GitHub に置いた指示書のひな形（{{WIKI_URL}} などは埋まっていない共通版） */
+    fun githubGuideUrl(ref: String) =
+        "https://raw.githubusercontent.com/Eigorians/PlugWiki/$ref/plugwiki-core/src/main/resources/plugwiki/ai-guide.md"
 
     private const val MAX_LENGTH = 200
 

@@ -36,14 +36,29 @@ data class WikiConfig(
     val texturesDir: Path? = null,
     /** PlugWiki 本体の jar。あれば /download/PlugWiki.jar で配る（連携するプラグインのテスト用） */
     val pluginJar: Path? = null,
+    /** アイテムを絵文字にするリソースパックの zip を入れるフォルダ（zip は読むだけ。フォルダは無ければ作る）。上にあるものが優先 */
+    val resourcePackDirs: List<Path> = emptyList(),
 ) {
     enum class Mode { SERVER, RELAY }
+
+    companion object {
+        /** リソースパックの zip を読むフォルダ（プラグインのフォルダの中）。設定に書いていないときに使う */
+        val DEFAULT_PACK_DIRS = listOf("resourcepacks", "addon")
+    }
 
     val resolvedTexturesDir: Path
         get() = texturesDir ?: pagesDir.toAbsolutePath().normalize().resolveSibling("textures")
 
     val resolvedFilesDir: Path
         get() = filesDir ?: pagesDir.toAbsolutePath().normalize().resolveSibling("files")
+
+    /** /plugwiki image で入れた画像の一時置き場 */
+    val resolvedInboxDir: Path
+        get() = pagesDir.toAbsolutePath().normalize().resolveSibling("image-inbox")
+
+    /** リソースパックの絵文字を描いて保存しておく場所（リソースパックのフォルダとは別） */
+    val resolvedPackEmojiDir: Path
+        get() = pagesDir.toAbsolutePath().normalize().resolveSibling("pack-emoji")
 
     val baseUrl: String
         get() = publicUrl.ifBlank { "http://localhost:$port" }.trimEnd('/')

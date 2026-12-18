@@ -29,6 +29,8 @@ fun main() {
         filesDir = env["PLUGWIKI_FILES_DIR"]?.let { Path.of(it) },
         mcEmoji = env["PLUGWIKI_MC_EMOJI"]?.toBooleanStrictOrNull() ?: true,
         minecraftVersion = env["PLUGWIKI_MC_VERSION"].orEmpty(),
+        // リソースパックのフォルダ（; 区切りで複数）
+        resourcePackDirs = env["PLUGWIKI_RESOURCE_PACKS"].orEmpty().split(';').map { it.trim() }.filter { it.isNotEmpty() }.map { Path.of(it) },
         apiKey = apiKey,
         port = env["PLUGWIKI_PORT"]?.toIntOrNull() ?: 8080,
         title = env["PLUGWIKI_TITLE"] ?: "PlugWiki",

@@ -5,6 +5,7 @@ import com.eastcompany.eastsub.plugWiki.api.PlugWikiApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import org.slf4j.Logger
 import java.net.URI
@@ -31,11 +32,16 @@ class RelayWiki(
     private val apiKey: String,
     private val log: Logger,
     private val retrySeconds: Long = 30,
+    publicUrl: String = "",
 ) : PlugWikiApi {
+    /** ページを送る先（同じマシンなら http://localhost:8080 など、中から届く住所） */
     val baseUrl: String = baseUrl.trim().trimEnd('/')
 
+    /** プレイヤーに見せるリンクの先頭。public-url があればそちら、無ければ送り先と同じ */
+    val linkBaseUrl: String = publicUrl.trim().trimEnd('/').ifEmpty { this.baseUrl }
+
     private sealed class Op(val key: String) {
-        class PutPage(val path: String, val text: String) : Op("page:$path")
+        class PutPage(val path: String, val text: String, val source: Source) : Op("page:$path")
         class DeletePage(val path: String) : Op("page:$path")
         class PutFile(val path: String, val data: ByteArray) : Op("file:$path")
         class DeleteFile(val path: String) : Op("file:$path")
@@ -78,7 +84,60 @@ class RelayWiki(
 
     // ---- PlugWikiApi ----
 
-    override fun putPage(path: String, markdown: String) = enqueue(Op.PutPage(PagePaths.require(path), markdown))
+    override fun putPage(path: String, markdown: String) = enqueue(Op.PutPage(PagePaths.require(path), markdown, Source.LIVE))
+
+    override fun publishPage(path: String, markdown: String) = enqueue(Op.PutPage(PagePaths.require(path), markdown, Source.RESOURCE))
+
+    /** 下書きの反映はメインの Wiki で行う（その場で問い合わせるので、メインスレッドで呼ばない） */
+    fun applyDraft(code: String, by: String): PlugWikiCore.ApplyResult {
+        val req = write("/api/drafts/" + java.net.URLEncoder.encode(DraftStore.normalizeCode(code), Charsets.UTF_8) + "/apply")
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(kotlinx.serialization.json.buildJsonObject { put("by", kotlinx.serialization.json.JsonPrimitive(by)) }.toString()))
+            .build()
+        val res = try {
+            send(req)
+        } catch (e: Exception) {
+            return PlugWikiCore.ApplyResult(false, "メインの Wiki（$baseUrl）に届きません: $e")
+        }
+        if (res.statusCode() == 401) return PlugWikiCore.ApplyResult(false, "メインの Wiki に API キーを断られました。config.yml の api-key を確認してください")
+        return runCatching {
+            val o = Json.parseToJsonElement(res.body()).jsonObject
+            PlugWikiCore.ApplyResult(
+                ok = o["ok"]!!.jsonPrimitive.content.toBoolean(),
+                message = o["message"]!!.jsonPrimitive.content,
+                path = o["path"]?.jsonPrimitive?.contentOrNull,
+                url = o["path"]?.jsonPrimitive?.contentOrNull?.let { pageUrl(it) },
+            )
+        }.getOrElse { PlugWikiCore.ApplyResult(false, "メインの Wiki から思わぬ応答がありました: HTTP ${res.statusCode()}") }
+    }
+
+    /** 画像の一時置き場への追加もメインの Wiki で行う（メインが URL から画像を取る。メインスレッドで呼ばない） */
+    fun addImage(name: String, url: String, by: String): PlugWikiCore.ImageResult {
+        val body = kotlinx.serialization.json.buildJsonObject {
+            put("name", kotlinx.serialization.json.JsonPrimitive(name))
+            put("url", kotlinx.serialization.json.JsonPrimitive(url))
+            put("by", kotlinx.serialization.json.JsonPrimitive(by))
+        }
+        val req = write("/api/images")
+            .header("Content-Type", "application/json")
+            .timeout(java.time.Duration.ofSeconds(60))
+            .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
+            .build()
+        val res = try {
+            send(req)
+        } catch (e: Exception) {
+            return PlugWikiCore.ImageResult(false, "メインの Wiki（$baseUrl）に届きません: $e")
+        }
+        if (res.statusCode() == 401) return PlugWikiCore.ImageResult(false, "メインの Wiki に API キーを断られました。config.yml の api-key を確認してください")
+        return runCatching {
+            val o = Json.parseToJsonElement(res.body()).jsonObject
+            PlugWikiCore.ImageResult(
+                ok = o["ok"]!!.jsonPrimitive.content.toBoolean(),
+                message = o["message"]!!.jsonPrimitive.content,
+                url = o["url"]?.jsonPrimitive?.contentOrNull,
+            )
+        }.getOrElse { PlugWikiCore.ImageResult(false, "メインの Wiki から思わぬ応答がありました: HTTP ${res.statusCode()}") }
+    }
 
     /** 中継モードでは、送信待ちに入れられたら true（メインにページがあったかは分からない） */
     override fun deletePage(path: String): Boolean {
@@ -130,9 +189,9 @@ class RelayWiki(
         return Json.parseToJsonElement(res.body()).jsonArray.map { it.jsonObject["path"]!!.jsonPrimitive.content }
     }
 
-    override fun pageUrl(path: String): String = baseUrl + PagePaths.urlPath(PagePaths.require(path))
+    override fun pageUrl(path: String): String = linkBaseUrl + PagePaths.urlPath(PagePaths.require(path))
 
-    override fun fileUrl(path: String): String = baseUrl + PagePaths.fileUrlPath(PagePaths.require(path))
+    override fun fileUrl(path: String): String = linkBaseUrl + PagePaths.fileUrlPath(PagePaths.require(path))
 
     // ---- 送信 ----
 
@@ -203,6 +262,7 @@ class RelayWiki(
     private fun request(op: Op): HttpRequest = when (op) {
         is Op.PutPage -> write("/api/pages/" + PagePaths.encodePath(op.path))
             .header("Content-Type", "text/markdown; charset=utf-8")
+            .header(SOURCE_HEADER, op.source.id)
             .PUT(HttpRequest.BodyPublishers.ofString(op.text, Charsets.UTF_8)).build()
         is Op.DeletePage -> write("/api/pages/" + PagePaths.encodePath(op.path)).DELETE().build()
         is Op.PutFile -> write("/api/files/" + PagePaths.encodePath(op.path))
@@ -224,7 +284,10 @@ class RelayWiki(
     private fun send(req: HttpRequest): HttpResponse<String> =
         http.send(req, HttpResponse.BodyHandlers.ofString(Charsets.UTF_8))
 
-    private companion object {
+    internal companion object {
         const val USER_AGENT = "PlugWiki/1.0 (relay)"
+
+        /** 中継から送るページが、説明ページ（resource）か自動更新（live）か */
+        const val SOURCE_HEADER = "X-PlugWiki-Source"
     }
 }

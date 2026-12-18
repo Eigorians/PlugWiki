@@ -1,5 +1,7 @@
 package com.eastcompany.eastsub.plugWiki.core
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -13,6 +15,13 @@ import io.ktor.server.request.contentCharset
 import io.ktor.server.request.contentLength
 import io.ktor.server.request.header
 import io.ktor.server.request.receive
+import io.ktor.server.request.receiveParameters
+import io.ktor.server.request.receiveText
+import io.ktor.server.plugins.origin
+import io.ktor.server.routing.post
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondRedirect
@@ -50,6 +59,7 @@ private const val MAX_BODY_BYTES = 1024 * 1024
 /** ルーティング。テストからも使う。 */
 internal fun Application.wikiModule(wiki: PlugWikiCore) {
     val css = DefaultPages.css()
+    val editorJs = DefaultPages.static("editor.js")
 
     routing {
         get("/") { call.respondPage(wiki, PagePaths.INDEX) }
@@ -64,6 +74,37 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
 
         get("/list") { call.respondPageList(wiki) }
 
+        // ---- 編集（下書きを作り、ゲーム内のコマンドで反映する） ----
+        get("/edit/{path...}") {
+            val path = call.pagePathOrNull() ?: return@get call.respond(HttpStatusCode.BadRequest, "不正なページ名です")
+            call.respondEditor(wiki, path)
+        }
+
+        post("/edit/{path...}") {
+            val path = call.pagePathOrNull() ?: return@post call.respond(HttpStatusCode.BadRequest, "不正なページ名です")
+            if (wiki.notEditableReason(path) != null) return@post call.respondEditor(wiki, path)
+            if ((call.request.contentLength() ?: 0) > MAX_BODY_BYTES * 2) return@post call.respond(HttpStatusCode.PayloadTooLarge)
+            val form = call.receiveParameters()
+            val text = form["text"].orEmpty().replace("\r\n", "\n")
+            if (text.isBlank()) return@post call.respondEditor(wiki, path, text, "本文が空です")
+            if (text.toByteArray().size > MAX_BODY_BYTES) return@post call.respondEditor(wiki, path, text, "本文が長すぎます")
+            val base = form["base"]?.takeUnless { it == "new" }
+            wiki.missingInboxImage(text)?.let { key ->
+                return@post call.respondEditor(wiki, path, text, "一時画像「$key」が見つかりません（期限切れで消えたか、名前の間違い）。貼り直してください")
+            }
+            val draft = try {
+                wiki.drafts.create(path, text, base, call.request.origin.remoteHost)
+            } catch (e: IllegalStateException) {
+                return@post call.respondEditor(wiki, path, text, e.message)
+            }
+            call.respondDraftSaved(wiki, draft)
+        }
+
+        get("/history/{path...}") {
+            val path = call.pagePathOrNull() ?: return@get call.respond(HttpStatusCode.BadRequest, "不正なページ名です")
+            call.respondHistory(wiki, path)
+        }
+
         get(PagePaths.AI_GUIDE_DOWNLOAD) {
             val fileName = "${wiki.config.title}-AI指示書.md"
             val encoded = java.net.URLEncoder.encode(fileName, Charsets.UTF_8).replace("+", "%20")
@@ -71,7 +112,27 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
                 HttpHeaders.ContentDisposition,
                 "attachment; filename=\"plugwiki-ai-guide.md\"; filename*=UTF-8''$encoded",
             )
-            call.respondText(wiki.aiGuide(), ContentType("text", "markdown").withCharset(Charsets.UTF_8))
+            call.respondText(wiki.aiGuideBundle(), ContentType("text", "markdown").withCharset(Charsets.UTF_8))
+        }
+
+        // 指示書の全文。ブラウザでもそのまま読めるよう text/plain で返す（AI は curl でここから取る）
+        get(PagePaths.AI_GUIDE_RAW) {
+            call.response.headers.append(HttpHeaders.CacheControl, "no-cache")
+            call.respondText(wiki.aiGuide(), ContentType.Text.Plain.withCharset(Charsets.UTF_8))
+        }
+
+        get(PagePaths.AI_PAGE) { call.respondAiPage(wiki) }
+
+        get(PagePaths.AI_GUIDE_VERSION) {
+            val json = buildJsonObject {
+                put("guide", wiki.aiGuideVersion())
+                put("client", wiki.clientVersion())
+                put("guideUrl", wiki.config.baseUrl + PagePaths.AI_GUIDE_RAW)
+                put("clientUrl", wiki.config.baseUrl + PagePaths.CLIENT_DOWNLOAD)
+                put("version", DefaultPages.version)
+                wiki.githubGuideUrl()?.let { put("githubUrl", it) }
+            }
+            call.respondText(json.toString(), ContentType.Application.Json)
         }
 
         get(PagePaths.CLIENT_DOWNLOAD) {
@@ -102,27 +163,100 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
             call.respondBytes(data, ContentType.parse(type.contentType))
         }
 
-        // Minecraft の絵文字
+        // /plugwiki image で入れた一時画像（編集画面とプレビューで使う）
+        get("${ImageInbox.PREFIX}{key...}") {
+            val key = call.parameters.getAll("key").orEmpty().joinToString("/")
+            val e = wiki.inbox().get(key) ?: return@get call.respond(HttpStatusCode.NotFound)
+            val data = wiki.inbox().read(e) ?: return@get call.respond(HttpStatusCode.NotFound)
+            call.response.headers.append("X-Content-Type-Options", "nosniff")
+            call.response.headers.append(HttpHeaders.CacheControl, "no-cache")
+            call.respondBytes(data, ContentType.parse(FileStore.typeOf(e.fileName)!!.contentType))
+        }
+
+        // 一時画像の一覧（編集画面の「画像を貼る」で使う。新しい順）
+        get("/api/inbox") {
+            val json = buildJsonArray {
+                wiki.inbox().list().forEach { e ->
+                    addJsonObject {
+                        put("player", e.player)
+                        put("name", e.name)
+                        put("url", e.url)
+                        put("at", e.at.toString())
+                    }
+                }
+            }
+            call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+            call.respondText(json.toString(), ContentType.Application.Json)
+        }
+
+        // 編集画面のプレビュー（保存はしない）
+        post("/api/preview") {
+            if ((call.request.contentLength() ?: 0) > MAX_BODY_BYTES * 2) return@post call.respond(HttpStatusCode.PayloadTooLarge)
+            val text = call.receiveParameters()["text"].orEmpty().replace("\r\n", "\n")
+            if (text.toByteArray().size > MAX_BODY_BYTES) return@post call.respond(HttpStatusCode.PayloadTooLarge)
+            val r = wiki.renderText(text)
+            val html = (r.title?.let { "<h1 class=\"page-name\">" + escapeHtml(it) + "</h1>" } ?: "") + r.html
+            call.respondText(html, ContentType.Text.Html.withCharset(Charsets.UTF_8))
+        }
+
+        // 一時置き場に画像を入れる（中継モードのサーバーから、ゲーム内のコマンドで呼ばれる）
+        post("/api/images") {
+            if (!call.authorized(wiki)) return@post call.respond(HttpStatusCode.Unauthorized)
+            val o = runCatching { Json.parseToJsonElement(call.receiveText()).jsonObject }.getOrNull()
+            val name = o?.get("name")?.jsonPrimitive?.content
+            val url = o?.get("url")?.jsonPrimitive?.content
+            val by = o?.get("by")?.jsonPrimitive?.content
+            if (name.isNullOrBlank() || url.isNullOrBlank() || by.isNullOrBlank()) {
+                return@post call.respond(HttpStatusCode.BadRequest, "name / url / by がありません")
+            }
+            val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { wiki.addImage(name, url, by) }
+            val json = buildJsonObject {
+                put("ok", r.ok)
+                put("message", r.message)
+                r.url?.let { put("url", it) }
+            }
+            call.respondText(json.toString(), ContentType.Application.Json)
+        }
+
+        // Minecraft の絵文字（名前に . があればリソースパックのアイテム）
         get("$EMOJI_PREFIX{file}") {
             val name = call.parameters["file"].orEmpty().removeSuffix(".png")
-            val file = wiki.textures()?.file(name) ?: return@get call.respond(HttpStatusCode.NotFound)
+            val file = if ('.' in name) {
+                // 初めてなら描くので、別のスレッドで（2 回目からは保存した絵を返すだけ）
+                wiki.packEmoji()?.let { p -> withContext(Dispatchers.IO) { p.file(name) } }
+            } else {
+                wiki.textures()?.file(name)
+            } ?: return@get call.respond(HttpStatusCode.NotFound)
             call.response.headers.append("X-Content-Type-Options", "nosniff")
-            call.response.headers.append(HttpHeaders.CacheControl, "public, max-age=3600")
+            if ('.' in name) {
+                // リソースパックは差し替えられるので、ブラウザには毎回確かめさせる（変わっていなければ 304 で中身は送らない）
+                val etag = "\"${file.parent.fileName}\""
+                call.response.headers.append(HttpHeaders.ETag, etag)
+                call.response.headers.append(HttpHeaders.CacheControl, "no-cache")
+                if (call.request.headers[HttpHeaders.IfNoneMatch] == etag) return@get call.respond(HttpStatusCode.NotModified)
+            } else {
+                call.response.headers.append(HttpHeaders.CacheControl, "public, max-age=3600")
+            }
             call.respondBytes(Files.readAllBytes(file), ContentType.Image.PNG)
         }
 
         get("/emoji") { call.respondEmojiList(wiki) }
 
         get("/static/wiki.css") { call.respondText(css, ContentType.Text.CSS.withCharset(Charsets.UTF_8)) }
+        get("/static/editor.js") { call.respondText(editorJs, ContentType.Text.JavaScript.withCharset(Charsets.UTF_8)) }
 
         // ---- HTTP API ----
         // 使える絵文字の名前（AI やプログラムが確かめる用）
         get("/api/emoji") {
             val t = wiki.textures()
+            val p = wiki.packEmoji()
             val json = buildJsonObject {
                 put("ready", t?.isReady == true)
                 put("version", t?.resolvedVersion)
                 putJsonArray("names") { t?.names()?.forEach { add(it) } }
+                // リソースパックのアイテム（:名前空間.ID:）
+                put("packsReady", p?.isReady == true)
+                putJsonArray("packNames") { p?.names()?.forEach { add(it) } }
             }
             call.respondText(json.toString(), ContentType.Application.Json)
         }
@@ -165,6 +299,46 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
             }
         }
 
+        // 下書きの反映（中継モードのサーバーから、ゲーム内のコマンドで呼ばれる）
+        post("/api/drafts/{code}/apply") {
+            if (!call.authorized(wiki)) return@post call.respond(HttpStatusCode.Unauthorized)
+            val by = runCatching { Json.parseToJsonElement(call.receiveText()).jsonObject["by"]!!.jsonPrimitive.content }
+                .getOrNull()?.takeIf { it.isNotBlank() } ?: return@post call.respond(HttpStatusCode.BadRequest, "by がありません")
+            val r = wiki.applyDraft(call.parameters["code"].orEmpty(), by)
+            val json = buildJsonObject {
+                put("ok", r.ok)
+                put("message", r.message)
+                r.path?.let { put("path", it) }
+                r.url?.let { put("url", it) }
+            }
+            call.respondText(json.toString(), ContentType.Application.Json)
+        }
+
+        // 編集記録（AI が人の編集を取り込むときに見る）
+        get("/api/history/{path...}") {
+            val path = call.pagePathOrNull() ?: return@get call.respond(HttpStatusCode.BadRequest, "不正なページ名です")
+            val m = wiki.meta(path) ?: return@get call.respond(HttpStatusCode.NotFound)
+            call.respondText(metaJson(path, m).toString(), ContentType.Application.Json)
+        }
+
+        // 人が編集して、プラグインがまだ取り込んでいない説明ページ（?root=プラグインの階層 で絞れる）
+        get("/api/human-edits") {
+            val json = buildJsonArray {
+                wiki.humanEdits(call.request.queryParameters["root"]).forEach { (path, m) ->
+                    addJsonObject {
+                        put("path", path)
+                        put("by", m.humanEdit!!.by)
+                        put("at", m.humanEdit.at.toString())
+                        // AI が取り込んだら .md の先頭に書く印の行
+                        put("mark", MergeMark.line(m.humanEdit.at))
+                        put("pluginPending", m.pluginPending != null)
+                        put("pageApi", wiki.config.baseUrl + "/api/pages/" + PagePaths.encodePath(path))
+                    }
+                }
+            }
+            call.respondText(json.toString(), ContentType.Application.Json)
+        }
+
         route("/api/pages") {
             get {
                 val json = buildJsonArray {
@@ -192,9 +366,21 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
                 val bytes = call.receive<ByteArray>()
                 if (bytes.size > MAX_BODY_BYTES) return@put call.respond(HttpStatusCode.PayloadTooLarge)
                 val created = !wiki.pageExists(path)
-                wiki.putPage(path, bytes.toString(call.request.contentCharset() ?: Charsets.UTF_8))
+                // 中継から届いたプラグインのページは、説明ページ（resource）か自動更新（live）か。無ければ人（API キーを持つ人）
+                val source = when (call.request.header(RelayWiki.SOURCE_HEADER)) {
+                    Source.RESOURCE.id -> Source.RESOURCE
+                    Source.LIVE.id -> Source.LIVE
+                    else -> Source.HUMAN
+                }
+                val result = wiki.write(path, bytes.toString(call.request.contentCharset() ?: Charsets.UTF_8), source, if (source == Source.HUMAN) "API" else null)
                 call.response.headers.append(HttpHeaders.Location, wiki.pageUrl(path))
-                call.respond(if (created) HttpStatusCode.Created else HttpStatusCode.NoContent)
+                call.respond(
+                    when {
+                        result == PlugWikiCore.WriteResult.KEPT_HUMAN_EDIT -> HttpStatusCode.Accepted
+                        created -> HttpStatusCode.Created
+                        else -> HttpStatusCode.NoContent
+                    },
+                )
             }
 
             delete("{path...}") {
@@ -219,3 +405,17 @@ private fun ApplicationCall.authorized(wiki: PlugWikiCore): Boolean {
     val given = request.header(HttpHeaders.Authorization)?.removePrefix("Bearer ")?.trim() ?: return false
     return MessageDigest.isEqual(given.toByteArray(), key.toByteArray())
 }
+
+private fun metaJson(path: String, m: PageMeta) = buildJsonObject {
+    put("path", path)
+    put("kind", m.kind?.id)
+    m.humanEdit?.let { h -> put("humanEdit", buildJsonObject { put("by", h.by); put("at", h.at.toString()); put("mark", MergeMark.line(h.at)) }) }
+    put("pluginPending", m.pluginPending != null)
+    put("history", buildJsonArray {
+        m.history.forEach { e ->
+            addJsonObject { put("at", e.at.toString()); put("source", e.source.id); e.by?.let { put("by", it) }; put("note", e.note) }
+        }
+    })
+}
+
+private fun escapeHtml(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
