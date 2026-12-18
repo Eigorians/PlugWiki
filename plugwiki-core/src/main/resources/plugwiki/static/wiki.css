@@ -292,6 +292,7 @@ a.download-button {
   box-shadow: 0 1px 2px rgba(0, 0, 0, .2);
 }
 a.download-button::before { content: "⬇ "; }
+a.download-button.restore::before { content: "↩ "; }
 a.download-button:hover { filter: brightness(1.08); text-decoration: none; }
 
 /* ---- 画像 ---- */
@@ -321,6 +322,9 @@ img.mc-emoji, .wiki-body img.mc-emoji {
 /* ---- 編集 ---- */
 .page-tools { margin-top: 8px; font-size: 12px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .page-tools.page-foot { margin: 0; padding: 10px 12px; border-top: 1px solid var(--line); }
+pre.diff { white-space: pre-wrap; word-break: break-all; font-size: 13px; line-height: 1.5; max-height: 480px; overflow: auto; }
+pre.diff .del { background: #ffe5e5; color: #a11; display: block; }
+pre.diff .ins { background: #e3f7e3; color: #176317; display: block; }
 .badge { padding: 1px 8px; border-radius: 10px; background: #eee; color: #555; }
 .badge.live { background: #e6f0ff; color: #2459a6; }
 .badge.human { background: #fff1db; color: #9a5b00; }

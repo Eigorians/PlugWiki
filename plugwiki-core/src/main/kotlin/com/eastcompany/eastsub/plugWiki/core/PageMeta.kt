@@ -53,7 +53,8 @@ data class PageMeta(
     val history: List<HistoryEntry> = emptyList(),
 ) {
     data class HumanEdit(val by: String, val at: Instant)
-    data class HistoryEntry(val at: Instant, val source: Source, val by: String?, val note: String)
+    /** @property rev この時点の本文を保存した版の ID（[RevisionStore]。自動更新のページや、本文が変わらなかった行は null） */
+    data class HistoryEntry(val at: Instant, val source: Source, val by: String?, val note: String, val rev: String? = null)
 }
 
 /**
@@ -119,6 +120,7 @@ class PageMetaStore(pagesRoot: Path) {
                 m.history.forEach { e ->
                     addJsonObject {
                         put("at", e.at.toString()); put("source", e.source.id); e.by?.let { put("by", it) }; put("note", e.note)
+                        e.rev?.let { put("rev", it) }
                     }
                 }
             }
@@ -137,6 +139,7 @@ class PageMetaStore(pagesRoot: Path) {
                 PageMeta.HistoryEntry(
                     Instant.parse(h["at"]!!.jsonPrimitive.content), source,
                     h["by"]?.jsonPrimitive?.content, h["note"]?.jsonPrimitive?.content.orEmpty(),
+                    h["rev"]?.jsonPrimitive?.content,
                 )
             }.orEmpty(),
         )

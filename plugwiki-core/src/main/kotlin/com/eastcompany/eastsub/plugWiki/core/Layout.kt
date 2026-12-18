@@ -368,7 +368,9 @@ private fun editCrumbs(wiki: PlugWikiCore, path: String, label: String) =
     listOf(Crumb(wiki.config.title, "/"), Crumb(path, if (wiki.pageExists(path)) PagePaths.urlPath(path) else null), Crumb(label, null))
 
 /** 編集画面。保存すると下書きになり、ゲーム内のコマンドで反映する */
-internal suspend fun ApplicationCall.respondEditor(wiki: PlugWikiCore, path: String, text: String? = null, error: String? = null) {
+internal suspend fun ApplicationCall.respondEditor(
+    wiki: PlugWikiCore, path: String, text: String? = null, error: String? = null, notice: String? = null,
+) {
     val reason = wiki.notEditableReason(path)
     val current = wiki.getPage(path)
     respondWiki(wiki, "$path の編集", editCrumbs(wiki, path, "編集"), if (reason != null) HttpStatusCode.Forbidden else HttpStatusCode.OK) {
@@ -380,6 +382,7 @@ internal suspend fun ApplicationCall.respondEditor(wiki: PlugWikiCore, path: Str
                 return@div
             }
             if (error != null) p("error") { +error }
+            if (notice != null) p("note") { strong { +notice } }
             wiki.meta(path)?.let { m ->
                 if (m.kind == Source.RESOURCE) p("note") {
                     +"このページはプラグインの説明ページです。編集すると、人の編集が優先され、プラグインが送ってくる内容では上書きされなくなります。"
@@ -468,20 +471,91 @@ internal suspend fun ApplicationCall.respondHistory(wiki: PlugWikiCore, path: St
                 if (meta.pluginPending != null) p("note") { +"プラグインから届いた新しい版は、反映せずに取ってあります。" }
             }
             table {
-                thead { tr { th { +"日時" }; th { +"だれ" }; th { +"内容" } } }
+                thead { tr { th { +"日時" }; th { +"だれ" }; th { +"内容" }; th { +"版" } } }
                 tbody {
+                    val currentHash = wiki.getPage(path)?.let(PageMetaStore::hash)
                     meta.history.asReversed().forEach { e ->
                         tr {
                             td { +e.at.format(DATE_TIME) }
                             td { +(e.by ?: e.source.label) }
                             td { +e.note }
+                            td {
+                                val rev = e.rev
+                                when {
+                                    rev == null -> {}
+                                    RevisionStore.hashOf(rev) == currentHash -> { a(href = revisionUrl(path, rev)) { +"見る" }; +"（今の版）" }
+                                    else -> a(href = revisionUrl(path, rev)) { +"見る・戻す" }
+                                }
+                            }
                         }
                     }
                 }
             }
+            p("note") { +"前の版は、最近の ${PageMetaStore.MAX_HISTORY} 件の記録の分だけ残ります。プラグインが自動で更新するページの版は残りません。" }
         }
     }
 }
+
+/** 保存した前の版。今の版との違いと、その版で下書きを作るボタン */
+internal suspend fun ApplicationCall.respondRevision(wiki: PlugWikiCore, path: String, revId: String) {
+    val text = wiki.revision(path, revId)
+    if (text == null) {
+        respondWiki(wiki, "$path の前の版", editCrumbs(wiki, path, "前の版"), HttpStatusCode.NotFound) {
+            pageInfo(wiki.config.title, "$path の前の版", null)
+            div("wiki-body") { p { +"その版は見つかりません（古くなって消えたか、番号の間違い）。" } }
+        }
+        return
+    }
+    val label = revisionLabel(wiki, path, revId)
+    val current = wiki.getPage(path)
+    val isCurrent = current != null && PageMetaStore.hash(current) == RevisionStore.hashOf(revId)
+    val reason = wiki.notEditableReason(path)
+    val preview = wiki.renderText(text)
+    respondWiki(wiki, "$path の前の版", editCrumbs(wiki, path, "前の版")) {
+        pageInfo(wiki.config.title, "$path の前の版", null)
+        div("wiki-body") {
+            id = "wikibody"
+            p { +"$label の版です。" }
+            when {
+                isCurrent -> p("note") { +"今の版と同じです。" }
+                reason != null -> p("note") { +reason }
+                else -> {
+                    p { a(href = editUrl(path) + "?rev=" + revId, classes = "download-button restore") { +"この版に戻す（下書きを作る）" } }
+                    p("note") { +"押すと、この版の本文で編集画面が開きます。下書きを保存し、ゲーム内のコマンドで反映すると戻ります。" }
+                }
+            }
+            p { a(href = historyUrl(path)) { +"編集記録に戻る" } }
+            if (!isCurrent) {
+                h2 { +"今の版との違い" }
+                val diff = LineDiff.diff(text, current.orEmpty())
+                if (diff == null) {
+                    p("note") { +"長すぎて比べられません。" }
+                } else {
+                    p("note") { +"赤はこの版にあって今の版に無い行、緑は今の版で増えた行です。" }
+                    pre("diff") {
+                        diff.forEach { line ->
+                            when (line.kind) {
+                                LineDiff.Kind.SAME -> span { +"  ${line.text}\n" }
+                                LineDiff.Kind.REMOVED -> span("del") { +"- ${line.text}\n" }
+                                LineDiff.Kind.ADDED -> span("ins") { +"+ ${line.text}\n" }
+                            }
+                        }
+                    }
+                }
+            }
+            h2 { +"この版の表示" }
+            div("draft-preview") {
+                preview.title?.let { h1("page-name") { +it } }
+                unsafe { +preview.html }
+            }
+        }
+    }
+}
+
+/** 版の説明（日時・だれ・内容） */
+internal fun revisionLabel(wiki: PlugWikiCore, path: String, revId: String): String =
+    wiki.meta(path)?.history?.lastOrNull { it.rev == revId }
+        ?.let { "${it.at.format(DATE_TIME)}（${it.by ?: it.source.label}：${it.note}）" } ?: revId
 
 // ---- AI への指示書 ----
 
@@ -523,6 +597,7 @@ internal suspend fun ApplicationCall.respondAiPage(wiki: PlugWikiCore) {
 /** 編集・編集記録の URL（トップページ index も「/edit/index」になるよう、ページ名から作る） */
 internal fun editUrl(path: String) = "/edit/" + PagePaths.encodePath(path)
 internal fun historyUrl(path: String) = "/history/" + PagePaths.encodePath(path)
+internal fun revisionUrl(path: String, rev: String) = historyUrl(path) + "?rev=" + rev
 
 private const val COPY_SCRIPT = "var t=document.getElementById('ai-bootstrap').innerText,b=document.getElementById('ai-copy');" +
     "function ok(){b.textContent='コピーしました'}" +

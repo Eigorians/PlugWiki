@@ -78,6 +78,15 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
         // ---- 編集（下書きを作り、ゲーム内のコマンドで反映する） ----
         get("/edit/{path...}") {
             val path = call.pagePathOrNull() ?: return@get call.respond(HttpStatusCode.BadRequest, "不正なページ名です")
+            // 編集記録の「この版に戻す」から来たら、その版の本文を入れて開く
+            val rev = call.request.queryParameters["rev"]
+            if (rev != null) {
+                val text = wiki.revision(path, rev) ?: return@get call.respondEditor(wiki, path, error = "その版は見つかりません（古くなって消えたか、番号の間違い）")
+                return@get call.respondEditor(
+                    wiki, path, text,
+                    notice = "前の版 ${revisionLabel(wiki, path, rev)} の本文を読み込みました。下書きを保存して反映すると、この版に戻ります",
+                )
+            }
             call.respondEditor(wiki, path)
         }
 
@@ -103,6 +112,8 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
 
         get("/history/{path...}") {
             val path = call.pagePathOrNull() ?: return@get call.respond(HttpStatusCode.BadRequest, "不正なページ名です")
+            val rev = call.request.queryParameters["rev"]
+            if (rev != null) return@get call.respondRevision(wiki, path, rev)
             call.respondHistory(wiki, path)
         }
 

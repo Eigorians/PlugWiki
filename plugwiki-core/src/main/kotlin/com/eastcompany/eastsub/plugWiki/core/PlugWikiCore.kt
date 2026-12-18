@@ -21,6 +21,9 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     @Volatile
     private var metas = PageMetaStore(config.pagesDir)
 
+    /** ページの前の版（編集記録から見る・戻す） */
+    private var revisions = RevisionStore(config.pagesDir)
+
     /** Web で書いた下書き（ゲーム内のコマンドで反映する） */
     internal val drafts = DraftStore()
 
@@ -107,6 +110,7 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         config = newConfig
         store = PageStore(newConfig.pagesDir)
         metas = PageMetaStore(newConfig.pagesDir)
+        revisions = RevisionStore(newConfig.pagesDir)
         renderer = newRenderer(newConfig)
         files = newFileStore(newConfig)
         inbox = newInbox(newConfig)
@@ -154,7 +158,7 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     internal fun deletePage(path: String, relay: Boolean): Boolean = PagePaths.normalize(path)?.let { p ->
         if (relay && p in localPluginPages) return@let skipRelay(p)
         if (!relay) localPluginPages.remove(p)
-        synchronized(writeLock) { store.delete(p).also { if (it) metas.remove(p) } }
+        synchronized(writeLock) { store.delete(p).also { if (it) { metas.remove(p); revisions.removeAll(p) } } }
             .also { if (it) afterChange(p) }
     } ?: false
 
@@ -262,7 +266,20 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
             }
             if (!relay) localPluginPages += p
         }
-        return writeNow(p, text, source, by, now).also { if (it == WriteResult.WRITTEN) afterChange(p) }
+        return writeNow(p, text, source, by, now).also {
+            if (it == WriteResult.WRITTEN) {
+                // 編集記録から外れた（古くなった）版のファイルを消す
+                revisions.prune(p, metas.get(p)?.history?.mapNotNull { e -> e.rev }?.toSet().orEmpty())
+                afterChange(p)
+            }
+        }
+    }
+
+    /** 保存した版の本文（無ければ null） */
+    internal fun revision(path: String, id: String): String? {
+        val p = PagePaths.normalize(path) ?: return null
+        if (metas.get(p)?.history?.none { it.rev == id } != false) return null
+        return revisions.read(p, id)
     }
 
     private fun writeNow(path: String, text: String, source: Source, by: String?, now: Instant): WriteResult {
@@ -274,6 +291,21 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
             var meta = metas.get(p) ?: PageMeta()
             val history = meta.history.toMutableList()
             fun note(s: Source, who: String?, n: String) { history += PageMeta.HistoryEntry(now, s, who, n) }
+
+            /**
+             * 本文が変わる書き込みの記録。書き込む本文を版として保存し、記録の行から引けるようにする。
+             * 今の本文がまだ版として残っていなければ（記録を始める前の本文や、ファイルを直接直したもの）、先にそれも残す
+             */
+            fun noteWithRevision(s: Source, who: String?, n: String, newText: String) {
+                if (current != null) {
+                    val lastRev = history.lastOrNull { it.rev != null }?.rev
+                    if (lastRev == null || RevisionStore.hashOf(lastRev) != currentHash) {
+                        val before = now.minusMillis(1)
+                        history += PageMeta.HistoryEntry(before, meta.kind ?: Source.HUMAN, null, "それまでの版", revisions.save(p, current, before))
+                    }
+                }
+                history += PageMeta.HistoryEntry(now, s, who, n, revisions.save(p, newText, now))
+            }
 
             when (source) {
                 Source.LIVE -> {
@@ -306,7 +338,7 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
                             // 最後の人の編集まで読んで取り込んだ、という印がある → その内容（取り込んだうえでの変更も含む）を反映する
                             mergedUpTo != null && !mergedUpTo.isBefore(MergeMark.truncate(human.at)) -> {
                                 store.write(p, body)
-                                note(Source.RESOURCE, null, "${human.by} さんの編集（${MergeMark.format(human.at)}）を取り込んだ版で更新")
+                                noteWithRevision(Source.RESOURCE, null, "${human.by} さんの編集（${MergeMark.format(human.at)}）を取り込んだ版で更新", body)
                                 metas.update(p) { meta.copy(kind = Source.RESOURCE, hash = bodyHash, humanEdit = null, pluginPending = null, history = history) }
                                 return WriteResult.WRITTEN
                             }
@@ -320,14 +352,14 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
                         }
                     }
                     store.write(p, body)
-                    if (currentHash != bodyHash) note(Source.RESOURCE, null, if (current == null) "プラグインが作成" else "プラグインが更新")
+                    if (currentHash != bodyHash) noteWithRevision(Source.RESOURCE, null, if (current == null) "プラグインが作成" else "プラグインが更新", body)
                     metas.update(p) { meta.copy(kind = Source.RESOURCE, hash = bodyHash, pluginPending = null, history = history) }
                     return if (currentHash == bodyHash) WriteResult.UNCHANGED else WriteResult.WRITTEN
                 }
 
                 Source.HUMAN -> {
                     store.write(p, text)
-                    note(Source.HUMAN, by, if (current == null) "作成" else "編集")
+                    if (currentHash != newHash) noteWithRevision(Source.HUMAN, by, if (current == null) "作成" else "編集", text)
                     val human = if (meta.kind == Source.RESOURCE) PageMeta.HumanEdit(by ?: "不明", MergeMark.truncate(now)) else meta.humanEdit
                     metas.update(p) { meta.copy(hash = newHash, humanEdit = human, history = history) }
                     return if (currentHash == newHash) WriteResult.UNCHANGED else WriteResult.WRITTEN
