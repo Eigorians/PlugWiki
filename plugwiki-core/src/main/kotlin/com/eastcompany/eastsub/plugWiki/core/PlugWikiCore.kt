@@ -66,6 +66,7 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
             DefaultPages.install(store)
             log.info("初期ページを {} に作成しました", store.root)
         }
+        publishCommandList()
         try {
             server = WikiServer(this).also { it.start() }
             log.info("PlugWiki を起動しました: {}/", config.baseUrl)
@@ -115,6 +116,24 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         write(path, markdown, Source.LIVE, null)
     }
 
+    /** 一覧ページを自動で作るページ（`commands`）の中身が変わったら、作り直す */
+    private fun afterChange(path: String) {
+        if (CommandList.isCommandPage(path)) publishCommandList()
+    }
+
+    /** コマンド一覧のページを作る（中身が変わったときだけ書く） */
+    internal fun publishCommandList() {
+        try {
+            val entries = store.list().map { it.path }.filter(CommandList::isCommandPage)
+                .mapNotNull { p -> store.read(p)?.let { CommandList.entry(p, it) } }
+            val md = CommandList.page(entries) { store.find(it) != null }
+            if (store.read(CommandList.PAGE) == md) return
+            write(CommandList.PAGE, md, Source.LIVE, null)
+        } catch (e: Exception) {
+            log.warn("コマンド一覧のページを作れませんでした", e)
+        }
+    }
+
     /** プラグインに同梱した説明ページ（人の編集があればそちらを優先） */
     override fun publishPage(path: String, markdown: String) {
         write(path, markdown, Source.RESOURCE, null)
@@ -122,6 +141,7 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
 
     override fun deletePage(path: String): Boolean = PagePaths.normalize(path)?.let { p ->
         synchronized(writeLock) { store.delete(p).also { if (it) metas.remove(p) } }
+            .also { if (it) afterChange(p) }
     } ?: false
 
     override fun listPages(): List<PageInfo> =
@@ -209,7 +229,10 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
      *   人の編集と同じ中身が届いたら「取り込まれた」とみなし、また普通に更新する
      * - HUMAN: 書き込み、プラグインの説明ページなら人の編集として記録する
      */
-    internal fun write(path: String, text: String, source: Source, by: String?, now: Instant = Instant.now()): WriteResult {
+    internal fun write(path: String, text: String, source: Source, by: String?, now: Instant = Instant.now()): WriteResult =
+        writeNow(path, text, source, by, now).also { if (it == WriteResult.WRITTEN) afterChange(PagePaths.require(path)) }
+
+    private fun writeNow(path: String, text: String, source: Source, by: String?, now: Instant): WriteResult {
         val p = PagePaths.require(path)
         synchronized(writeLock) {
             val current = store.read(p)

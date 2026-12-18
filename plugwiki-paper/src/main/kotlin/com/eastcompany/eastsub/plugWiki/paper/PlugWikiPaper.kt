@@ -22,6 +22,9 @@ class PlugWikiPaper : JavaPlugin() {
         // 同じサーバーの他プラグインから使えるように登録（中継モードでも同じ PlugWikiApi）
         server.servicesManager.register(PlugWikiApi::class.java, wiki, this, ServicePriority.Normal)
 
+        // プラグインが足したレシピを「レシピ一覧」に載せる（recipe-list: false で止める）
+        if (config.getBoolean("recipe-list", true)) RecipePublisher(this).start()
+
         lifecycleManager.registerEventHandler(LifecycleEvents.COMMANDS) { event ->
             event.registrar().register("plugwiki", "PlugWiki の URL 表示と管理", listOf("wiki"), PlugWikiCommand(this))
         }

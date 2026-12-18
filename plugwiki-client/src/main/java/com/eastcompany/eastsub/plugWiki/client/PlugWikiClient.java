@@ -50,10 +50,12 @@ import java.util.logging.Level;
 public final class PlugWikiClient implements AutoCloseable {
 
     /** このファイルの版。PlugWiki の /download/PlugWikiClient.java と比べて古ければ取り直す */
-    public static final String VERSION = "2";
+    public static final String VERSION = "3";
 
     private static final String API = "com.eastcompany.eastsub.plugWiki.api.PlugWikiApi";
     private static final String RESOURCE_DIR = "wiki/";
+    /** jar の wiki/commands/ は、Wiki の commands/root/ に置く（コマンド一覧に載る） */
+    private static final String COMMANDS_DIR = "commands/";
     private static final List<String> IMAGE_EXTENSIONS = List.of("png", "jpg", "jpeg", "gif", "webp");
 
     private final Plugin plugin;
@@ -91,6 +93,13 @@ public final class PlugWikiClient implements AutoCloseable {
         return n.isEmpty() ? root : root + "/" + n;
     }
 
+    /** コマンドのページ名にする（"shop" → commands/root/shop、"shop/sell" → commands/root/shop/sell） */
+    public String commandName(String command) {
+        String n = trimSlashes(command);
+        if (n.isEmpty()) throw new IllegalArgumentException("コマンド名を指定してください（例: \"shop\"）");
+        return "commands/" + root + "/" + n;
+    }
+
     // ---- 書き込み（裏で順番に送る。すぐ戻る） ----
 
     /** ページを作る、または丸ごと置き換える。中身が前回と同じなら PlugWiki は書き込まない */
@@ -98,6 +107,23 @@ public final class PlugWikiClient implements AutoCloseable {
         String path = fullName(name);
         String text = markdown.replace("{{root}}", root);
         submit(() -> invoke("putPage", new Class<?>[]{String.class, String.class}, path, text));
+    }
+
+    /**
+     * コマンドの説明ページを作る、または丸ごと置き換える（commands/root/コマンド）。
+     * 1 つのコマンド（/shop と /shop ~ のサブコマンド全部）を 1 ページにまとめる。Wiki の「コマンド一覧」に、
+     * タイトルと、タイトルのすぐ下の 1 段落目（短い説明）が載る。長くなるなら "shop/sell" のように下に分けてよい（一覧には出ない）。
+     * 同梱するなら jar の wiki/commands/shop.md に置けば、publishResources() が送る（人の編集を優先する）
+     */
+    public void putCommandPage(String command, String markdown) {
+        String path = commandName(command);
+        String text = markdown.replace("{{root}}", root);
+        submit(() -> invoke("putPage", new Class<?>[]{String.class, String.class}, path, text));
+    }
+
+    public void deleteCommandPage(String command) {
+        String path = commandName(command);
+        submit(() -> invoke("deletePage", new Class<?>[]{String.class}, path));
     }
 
     public void deletePage(String name) {
@@ -120,6 +146,7 @@ public final class PlugWikiClient implements AutoCloseable {
      *   <li>wiki/index.md → root のページ</li>
      *   <li>wiki/コマンド.md → root/コマンド</li>
      *   <li>wiki/更新履歴.md → root/更新履歴</li>
+     *   <li>wiki/commands/shop.md → commands/root/shop（コマンド一覧に載る。/shop ~ を全部まとめたページ）</li>
      *   <li>wiki/images/ball.png → 画像 root/images/ball.png</li>
      * </ul>
      */
@@ -183,8 +210,11 @@ public final class PlugWikiClient implements AutoCloseable {
                         String page = rel.substring(0, rel.length() - 3);
                         if (page.equals("index")) page = "";
                         String text = new String(bytes, StandardCharsets.UTF_8);
-                        if (text.startsWith("﻿")) text = text.substring(1);
-                        publishPage(fullName(page), text.replace("{{root}}", root));
+                        if (text.startsWith("\uFEFF")) text = text.substring(1);
+                        String path = page.startsWith(COMMANDS_DIR)
+                                ? commandName(page.substring(COMMANDS_DIR.length()))
+                                : fullName(page);
+                        publishPage(path, text.replace("{{root}}", root));
                         pages++;
                     } else if (IMAGE_EXTENSIONS.contains(ext)) {
                         invoke("putFile", new Class<?>[]{String.class, byte[].class}, fullName(rel), bytes);

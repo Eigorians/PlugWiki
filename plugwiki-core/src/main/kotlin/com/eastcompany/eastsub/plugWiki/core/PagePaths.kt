@@ -10,6 +10,8 @@ object PagePaths {
     const val MENU = "_menu"
     /** リソースパックの絵文字を全部並べたページ（読み込むたびに自動で作る） */
     const val PACK_EMOJI = "リソースパックの絵文字"
+    /** プラグインが足したレシピの一覧（Paper が起動時に作る） */
+    const val RECIPES = "recipes"
     const val RIGHT_MENU = "_rightmenu"
     /** あればダウンロード用の AI 指示書のひな形として使う */
     const val AI_GUIDE = "_aiguide"

@@ -242,6 +242,9 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
         }
 
         get("/emoji") { call.respondEmojiList(wiki) }
+        // 自動で作る一覧ページの短い URL
+        get("/commands") { call.respondRedirect(PagePaths.urlPath(CommandList.PAGE)) }
+        get("/recipes") { call.respondRedirect(PagePaths.urlPath(PagePaths.RECIPES)) }
 
         get("/static/wiki.css") { call.respondText(css, ContentType.Text.CSS.withCharset(Charsets.UTF_8)) }
         get("/static/editor.js") { call.respondText(editorJs, ContentType.Text.JavaScript.withCharset(Charsets.UTF_8)) }

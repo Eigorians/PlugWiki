@@ -63,3 +63,7 @@ minecraft-version: ""
 # 読み込みが済むと、全部の絵文字を並べたページ「リソースパックの絵文字」を自動で作ります
 # 使わないときは []。ほかの場所も読むときは、例: ["resourcepacks", "addon", "/srv/packs"]
 resource-pack-dirs: ["resourcepacks", "addon"]
+
+# プラグインが足した作業台のレシピを、作業台の絵で並べたページ「レシピ一覧」（/recipes）を自動で作る
+# バニラのレシピは載せません。作らないときは false
+recipe-list: true

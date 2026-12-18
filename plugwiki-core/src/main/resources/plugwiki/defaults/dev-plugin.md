@@ -43,11 +43,14 @@ dependencies:
 | ファイル | Wiki のページ |
 |:--|:--|
 | `wiki/index.md` | `root`（プラグインのトップページ） |
-| `wiki/コマンド.md` | `root/コマンド` |
+| `wiki/遊び方.md` | `root/遊び方` |
+| `wiki/commands/shop.md` | `commands/root/shop`（[[コマンド一覧>commands]] に自動で載る） |
 | `wiki/更新履歴.md` | `root/更新履歴` |
 | `wiki/images/ball.png` | 画像 `root/images/ball.png` |
 
-`root` はプラグインのページを置く階層（例: `ResourcePackFlow`）です。本文の `{{root}}` は root に置き換わるので、ページ同士のリンクは `[[コマンド>{{root}}/コマンド]]` と書きます。トップページに `#ls({{root}})` と書くと、全ページへのリンクが自動で並びます。
+`root` はプラグインのページを置く階層（例: `ResourcePackFlow`）です。本文の `{{root}}` は root に置き換わるので、ページ同士のリンクは `[[遊び方>{{root}}/遊び方]]` と書きます。トップページに `#ls({{root}})` と書くと、全ページへのリンクが自動で並びます。
+
+コマンドは 1 つにつき 1 ページ（`/shop` と `/shop ~` を 1 ページにまとめる）を `wiki/commands/` に置きます。1 行目のタイトル（`# /shop [sell | buy]`）と、そのすぐ下の 1 段落目（短い説明）が、[[コマンド一覧>commands]] の表に載ります。長くなるなら `wiki/commands/shop/sell.md` のように下に分けられます（下に分けたページは一覧には出ません）。
 
 中身が前回と同じなら書き込まれないので、起動のたびに「最近更新されたページ」に出ることはありません。
 
