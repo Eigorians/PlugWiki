@@ -185,7 +185,7 @@ private suspend fun ApplicationCall.respondWiki(
 }
 
 /** ページ上部の情報欄（サイト名・タイトル・最終更新） */
-private fun DIV.pageInfo(siteTitle: String, title: String, updated: Instant?, tools: (DIV.() -> Unit)? = null) {
+private fun DIV.pageInfo(siteTitle: String, title: String, updated: Instant?) {
     div("page-info") {
         p("small") { +siteTitle }
         h1("page-name") { +title }
@@ -195,7 +195,6 @@ private fun DIV.pageInfo(siteTitle: String, title: String, updated: Instant?, to
                 time { +updated.format(DATE_TIME) }
             }
         }
-        tools?.let { div("page-tools") { it() } }
     }
 }
 
@@ -228,11 +227,13 @@ private fun crumbsFor(wiki: PlugWikiCore, path: String, title: String): List<Cru
 internal suspend fun ApplicationCall.respondPage(wiki: PlugWikiCore, path: String) {
     val page = wiki.renderPage(path) ?: return respondNotFound(wiki, path)
     respondWiki(wiki, page.title, crumbsFor(wiki, path, page.title)) {
-        pageInfo(wiki.config.title, page.title, page.lastModified) { pageTools(wiki, path) }
+        pageInfo(wiki.config.title, page.title, page.lastModified)
         div("wiki-body") {
             id = "wikibody"
             unsafe { +page.html }
         }
+        // 編集ボタンや「誰が書いているページか」は、本文を読み終えたところ（一番下）に出す
+        div("page-tools page-foot") { pageTools(wiki, path) }
     }
 }
 

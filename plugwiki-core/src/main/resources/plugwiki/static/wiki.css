@@ -320,6 +320,7 @@ img.mc-emoji, .wiki-body img.mc-emoji {
 
 /* ---- 編集 ---- */
 .page-tools { margin-top: 8px; font-size: 12px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.page-tools.page-foot { margin: 0; padding: 10px 12px; border-top: 1px solid var(--line); }
 .badge { padding: 1px 8px; border-radius: 10px; background: #eee; color: #555; }
 .badge.live { background: #e6f0ff; color: #2459a6; }
 .badge.human { background: #fff1db; color: #9a5b00; }
