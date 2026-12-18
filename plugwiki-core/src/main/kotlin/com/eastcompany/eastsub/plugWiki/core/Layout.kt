@@ -100,6 +100,7 @@ private suspend fun ApplicationCall.respondWiki(
             meta(name = "viewport", content = "width=device-width, initial-scale=1")
             title { +"$pageTitle - ${chrome.siteTitle}" }
             link(rel = "stylesheet", href = "/static/wiki.css")
+            script(src = "/static/inventory.js") { defer = true }
         }
         body {
             header {

@@ -10,6 +10,7 @@ import org.commonmark.node.Heading
 import org.commonmark.node.Image
 import org.commonmark.node.Link
 import org.commonmark.node.ListItem
+import org.commonmark.node.OrderedList
 import org.commonmark.node.Node
 import org.commonmark.node.Paragraph
 import org.commonmark.node.Text
@@ -34,7 +35,7 @@ class MarkdownRenderer(
     allowHtml: Boolean,
     private val pageExists: (String) -> Boolean,
     /** `:名前:` の絵文字があるか（Minecraft の画像） */
-    emojiExists: (String) -> Boolean = { false },
+    private val emojiExists: (String) -> Boolean = { false },
     /** `#ls` に出すページ名の一覧（特別なページを除く） */
     private val pagePaths: () -> List<String> = { emptyList() },
 ) {
@@ -58,6 +59,7 @@ class MarkdownRenderer(
         .sanitizeUrls(true)
         .attributeProviderFactory { WikiAttributes() }
         .nodeRendererFactory { RegionRenderer(it) }
+        .nodeRendererFactory { InventoryRenderer(it, emojiExists) }
         .build()
 
     data class Rendered(val title: String?, val html: String)
@@ -78,6 +80,7 @@ class MarkdownRenderer(
     fun render(markdown: String, takeTitle: Boolean = true): Rendered {
         val doc = parser.parse(isolateRegionMarkers(markdown))
         wrapRegions(doc)
+        InventoryGui.transform(doc)
         var title: String? = null
         val first = doc.firstChild
         if (takeTitle && first is Heading && first.level == 1) {
@@ -263,6 +266,21 @@ class MarkdownRenderer(
                     st?.pageLists?.containsKey(node) == true -> attributes["class"] = "pagelist"
                 }
                 is Link -> linkAttributes(node, attributes)
+                // インベントリのすぐ下の番号付きリスト = マスの番号の説明
+                is OrderedList -> if (node.parent is InventoryBlock) attributes["class"] = "inv-desc"
+                is ListItem -> {
+                    val list = node.parent as? OrderedList
+                    val block = list?.parent as? InventoryBlock
+                    if (block != null) {
+                        var i = 0
+                        var c = list.firstChild
+                        while (c != null && c !== node) { i++; c = c.next }
+                        val n = (list.markerStartNumber ?: 1) + i
+                        attributes["id"] = "${block.id}-$n"
+                        attributes["data-n"] = n.toString()
+                        attributes["data-inv"] = block.id
+                    }
+                }
                 else -> {}
             }
         }

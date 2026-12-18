@@ -60,6 +60,7 @@ private const val MAX_BODY_BYTES = 1024 * 1024
 internal fun Application.wikiModule(wiki: PlugWikiCore) {
     val css = DefaultPages.css()
     val editorJs = DefaultPages.static("editor.js")
+    val inventoryJs = DefaultPages.static("inventory.js")
 
     routing {
         get("/") { call.respondPage(wiki, PagePaths.INDEX) }
@@ -244,6 +245,7 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
 
         get("/static/wiki.css") { call.respondText(css, ContentType.Text.CSS.withCharset(Charsets.UTF_8)) }
         get("/static/editor.js") { call.respondText(editorJs, ContentType.Text.JavaScript.withCharset(Charsets.UTF_8)) }
+        get("/static/inventory.js") { call.respondText(inventoryJs, ContentType.Text.JavaScript.withCharset(Charsets.UTF_8)) }
 
         // ---- HTTP API ----
         // 使える絵文字の名前（AI やプログラムが確かめる用）

@@ -137,6 +137,10 @@ New-Item -ItemType SymbolicLink -Path plugins\PlugWiki\resourcepacks -Target D:\
 ln -s /srv/minecraft/resourcepacks plugins/PlugWiki/resourcepacks
 ```
 
+## インベントリ（GUI）
+
+```` ```inventory ```` のブロックで、チェスト（1〜6 段）・作業台・ホッパー・ディスペンサー／ドロッパー・醸造台・金床（名前の欄に文字を入れられる）の画面を、マイクラと同じ見た目で表示できます。マスの左上に番号を付け、GUI のすぐ下の番号付きリストに説明を書くと、番号と説明が結び付きます。マスに `-> 画面` と書くと、押したときに別の GUI（またはページ）へ移るので、何枚も続くメニューも表せます（書き方は Wiki の「記法ガイド」）。画像は作らず HTML で描くので、軽く、どの大きさでもくっきり表示されます。
+
 ## HTTP API
 
 書き込みには `config.yml` の `api-key` が必要です（初回起動時に自動で作成されます）。
