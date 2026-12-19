@@ -121,7 +121,8 @@
 3. 作ったプラグインと一緒に起動してもらい、ログに `[PlugWiki] ○○ に ○ ページ・画像 ○ 枚を送りました` と出るか、`http://localhost:8080/pages/ページ名` で見られるかを確かめてもらう（`GET http://localhost:8080/api/pages/ページ名` で、あなたが確かめてもよい）
 4. コマンドのページを作ったら、コマンド一覧（`GET http://localhost:8080/api/pages/commands` で Markdown が取れる）に、プラグインのコマンドが全部、説明付きで並んでいるかを確かめる（説明の欄が空なら、タイトルのすぐ下に 1 段落目の説明を書く）
 5. リアルタイムのページは、ゲーム内でデータを変えてもらい、ページが変わるかを確かめてもらう
-6. 本番の Wiki（{{WIKI_URL}}）には、プラグインを本番サーバーに入れたときに送られる。本番サーバーに Wiki が無い（Wiki が別のサーバーにある）場合は、そのサーバーの PlugWiki を中継モード（`mode: relay`）にしてもらう
+6. 部品を作ったら、`GET http://localhost:8080/api/parts` で、このプラグインの部品が全部あり、`summary`（概要）が付き、`usedIn`（使っているページ）が空でないかを確かめる。空の部品は、どのページにも `#part` が書かれていない
+7. 本番の Wiki（{{WIKI_URL}}）には、プラグインを本番サーバーに入れたときに送られる。本番サーバーに Wiki が無い（Wiki が別のサーバーにある）場合は、そのサーバーの PlugWiki を中継モード（`mode: relay`）にしてもらう
 
 ### 手順 6：完了を報告する
 
@@ -357,6 +358,8 @@ summary: /sc で開く設定画面の GUI
 - 外部リンク: `[[表示名>https://...]]` または `[表示名](https://...)`
 - Wiki 内のページへのリンクに URL（`{{WIKI_URL}}/pages/...` など）を書かない。必ず `[[表示名>ページ名]]` を使う（ドメインは PlugWiki が受け持つので、URL が変わってもリンクが壊れない）
 - 画像: `![説明](/files/{{root}}/ファイル名)`。こちらもドメインを付けない
+- 文字の色: `&color(色){文字}`（背景も付けるなら `&color(文字の色,背景色){文字}`）。色は `red` などの英語の名前か `#ff0000`。表のマスは、先頭に `BGCOLOR(色):`（背景）や `COLOR(色):`（文字）を書く。色は大事なところだけに使う
+- アイテムの表示名などに付いたマイクラの書式記号（`§b`、`§l` など）は、そのまま書いてよい（Wiki が色・太字にして見せる。インベントリの絵の「表示名」と、ページのタイトルでは記号を取り除く）。Adventure の `Component` は `LegacyComponentSerializer.legacySection().serialize(c)` で `§` の付いた文字にできる。色が要らなければ `PlainTextComponentSerializer.plainText().serialize(c)`
 - Minecraft のアイテム・ブロックは `:名前:` で絵文字（ゲームの画像）として表示できる
   - 名前は Material の ID の小文字（`DIAMOND_SWORD` → `:diamond_sword:`、Java では `material.getKey().getKey()`、Kotlin では `material.key.key`）
   - アイテムやブロックの名前の前に付ける（例: `| :diamond_sword: ダイヤの剣 | 100 |`、`:diamond: ×3`）。見出しには付けない
@@ -375,7 +378,7 @@ summary: /sc で開く設定画面の GUI
   - Bukkit で `createInventory(holder, 9〜54)` と数で作った GUI はチェスト（段 = 数 / 9）。`InventoryType.HOPPER` などで作った GUI はその画面にする
   - プラグインの GUI を説明するなら、コードの GUI の作り（スロット番号 → 段と列は `slot / 9` と `slot % 9`）から、マスの並びをそのまま写す
 - 見出しは `##`（大）、`###`（中）、`####`（小）を使う
-- `_` で始まるページは特別なページなので作らない
+- `_` で始まるページは特別なページなので作らない（部品は例外。`putPart` か `wiki/_parts/` で送り、`_parts` のページ名を直接書かない）
 
 ## 確かめるのに使える URL（読むだけ・キー不要）
 
@@ -387,6 +390,7 @@ summary: /sc で開く設定画面の GUI
 | PlugWikiClient.java | `GET {{WIKI_URL}}/download/PlugWikiClient.java` |
 | 人が編集して、まだ取り込んでいない説明ページ（JSON: `path` / `by` / `at` / `mark` / `pluginPending`） | `GET {{WIKI_URL}}/api/human-edits?root=<root>` |
 | ページの編集記録（JSON: `kind` / `humanEdit` / `history`） | `GET {{WIKI_URL}}/api/history/ページ名` |
+| 部品の一覧（JSON: `path` / `group` / `name` / `ref` / `summary` / `usedIn`。`usedIn` が空の部品はどのページでも使われていない） | `GET {{WIKI_URL}}/api/parts` |
 
 ## 今あるページ
 
