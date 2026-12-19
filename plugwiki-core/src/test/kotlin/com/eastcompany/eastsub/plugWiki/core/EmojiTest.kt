@@ -29,6 +29,15 @@ class EmojiTest {
     }
 
     @Test
+    fun tocKeepsHeadingEmoji() {
+        val html = renderer.render("#contents\n\n## :diamond: **ダイヤ** の話\n\n## :nothing: なし\n", takeTitle = false).html
+        val toc = html.substringAfter("<ul class=\"toc\">").substringBefore("</ul>")
+        assertContains(toc, """<a href="#h1"><img src="/mc/diamond.png" alt=":diamond:" title="diamond" class="mc-emoji" /> ダイヤ の話</a>""")
+        // 無い名前は文字のまま
+        assertContains(toc, """<a href="#h2">:nothing: なし</a>""")
+    }
+
+    @Test
     fun notInCode() {
         val html = renderer.render("`:diamond:`\n\n```\n:diamond:\n```", takeTitle = false).html
         assertFalse(html.contains("<img"))
