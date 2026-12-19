@@ -103,10 +103,16 @@ class MarkdownRenderer(
         val headings = mutableListOf<Heading>()
         val tocMarkers = mutableListOf<Paragraph>()
         val lsMarkers = mutableListOf<Pair<Paragraph, String>>()
+        val inventories = mutableListOf<InventoryBlock>()
         doc.accept(object : AbstractVisitor() {
             override fun visit(heading: Heading) {
                 st.headingIds[heading] = "h${headings.size + 1}"
                 headings += heading
+            }
+
+            override fun visit(customBlock: CustomBlock) {
+                if (customBlock is InventoryBlock) inventories += customBlock
+                visitChildren(customBlock)
             }
 
             override fun visit(paragraph: Paragraph) {
@@ -120,6 +126,12 @@ class MarkdownRenderer(
                 }
             }
         })
+        // GUI のマスの `-> #見出し` のリンク先（同じ文字の見出しが複数あれば、先のもの）
+        if (inventories.isNotEmpty()) {
+            val ids = LinkedHashMap<String, String>()
+            for (h in headings) ids.putIfAbsent(headingText(h), st.headingIds.getValue(h))
+            for (inv in inventories) inv.headings = ids
+        }
         for (marker in tocMarkers) {
             val toc = buildToc(headings, st)
             marker.insertBefore(toc)
@@ -295,6 +307,10 @@ class MarkdownRenderer(
         }
         return root
     }
+
+    /** 見出しの文字から絵文字を除いたもの（`### :diamond: ダイヤ` → `ダイヤ`）。GUI のマスの `-> #見出し` と比べる */
+    private fun headingText(heading: Heading): String =
+        tocLabel(heading).filterIsInstance<Text>().joinToString("") { it.literal }.replace(Regex("\\s+"), " ").trim()
 
     /**
      * 目次の 1 行の中身。見出しの文字に、見出しの絵文字（`:diamond:` などの画像）だけを残す。
