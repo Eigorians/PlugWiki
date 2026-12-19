@@ -85,7 +85,7 @@ class MarkdownRenderer(
 
     /** @param takeTitle 先頭の `# 見出し` をタイトルとして取り出し、本文からは除く */
     fun render(markdown: String, takeTitle: Boolean = true): Rendered {
-        val doc = parser.parse(isolateRegionMarkers(markdown))
+        val doc = parser.parse(prepareLines(markdown))
         wrapParts(doc)
         wrapRegions(doc)
         InventoryGui.transform(doc)
@@ -143,16 +143,22 @@ class MarkdownRenderer(
     }
 
     /**
-     * `#region` の行を前後の空行で区切り、独立した段落にする
-     * （空行が無いと直前のリストや段落にくっついてしまうため）。コードブロック内はそのまま。
+     * 行ごとの下ごしらえ。コードブロック内はそのまま。
+     * - 行の先頭が `//` の行は、編集画面でだけ見えるコメントなので消す（atwiki と同じ。字下げした行は消さない）
+     * - `#region` の行を前後の空行で区切り、独立した段落にする（空行が無いと直前のリストや段落にくっついてしまうため）
      */
-    private fun isolateRegionMarkers(markdown: String): String {
+    private fun prepareLines(markdown: String): String {
         var inFence = false
-        return markdown.lines().joinToString("\n") { line ->
+        return markdown.lines().mapNotNull { line ->
             val t = line.trim()
             if (t.startsWith("```") || t.startsWith("~~~")) inFence = !inFence
-            if (!inFence && (REGION_START.matches(t) || REGION_END.matches(t))) "\n$t\n" else line
-        }
+            when {
+                inFence -> line
+                isComment(line) -> null
+                REGION_START.matches(t) || REGION_END.matches(t) -> "\n$t\n"
+                else -> line
+            }
+        }.joinToString("\n")
     }
 
     /** [Parts.expand] が差し込んだ部品（`#partbegin` 〜 `#partend` の段落）を [PartBlock] にまとめる */
@@ -369,9 +375,12 @@ class MarkdownRenderer(
         private val LS_MARKER = Regex("""#ls(?:\((.*)\))?""")
         private val TITLE_LINE = Regex("""^#\s+(.+?)\s*#*\s*$""")
 
-        /** 先頭行の `# 見出し` をタイトルとして返す（全体をパースしない軽量版） */
+        /** 行の先頭が `//` の、ページに出ないコメントの行か */
+        fun isComment(line: String): Boolean = line.removePrefix("﻿").startsWith("//")
+
+        /** 先頭行の `# 見出し` をタイトルとして返す（全体をパースしない軽量版。コメントの行は飛ばす） */
         fun extractTitle(markdown: String): String? {
-            val firstLine = markdown.removePrefix("﻿").lineSequence().firstOrNull { it.isNotBlank() } ?: return null
+            val firstLine = markdown.removePrefix("﻿").lineSequence().firstOrNull { it.isNotBlank() && !isComment(it) } ?: return null
             return TITLE_LINE.matchEntire(firstLine.trim())?.groupValues?.get(1)?.let(McFormat::strip)
         }
 
