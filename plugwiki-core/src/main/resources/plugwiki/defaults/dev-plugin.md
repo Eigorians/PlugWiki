@@ -96,7 +96,7 @@ wiki.close();
 
 テストサーバーにも PlugWiki を入れます。設定を変えずに起動すると、テストサーバーの中に練習用の Wiki が `http://localhost:8080` で立ち上がり、プラグインが送ったページはそこに届きます。本番の Wiki は汚れません。
 
-[PlugWiki.jar をダウンロード](/download/PlugWiki.jar)（この Wiki と同じ版。[GitHub のリリース](https://github.com/Eigorians/PlugWiki/releases/latest) からも取れます）
+[PlugWiki.jar をダウンロード](/download/PlugWiki.jar)（この Wiki と同じ版。[GitHub のリリース](https://github.com/a-server-dev/PlugWiki/releases/latest) からも取れます）
 
 ## Minecraft の絵文字を使う
 

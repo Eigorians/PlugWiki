@@ -192,7 +192,7 @@ ln -s /srv/minecraft/resourcepacks plugins/PlugWiki/resourcepacks
 | GET | `/ai-guide.md` | AI 向けの連携ガイドの全文（いつも最新。ブラウザでもそのまま読める） |
 | GET | `/download/ai-guide.md` | 案内文＋取得できないとき用の現在版（URL を読めない AI に添付する） |
 
-AI に貼る文には、Wiki に届かないとき用に GitHub の共通版（`raw.githubusercontent.com/Eigorians/PlugWiki/<版>/plugwiki-core/src/main/resources/plugwiki/ai-guide.md`）も書かれます。リリース版の jar はタグ `v<version>`、開発版（`-SNAPSHOT`）は `master` を指すので、リリースするときは `gradle.properties` の `version` とタグを合わせてください。
+AI に貼る文には、Wiki に届かないとき用に GitHub の共通版（`raw.githubusercontent.com/a-server-dev/PlugWiki/<版>/plugwiki-core/src/main/resources/plugwiki/ai-guide.md`）も書かれます。リリース版の jar はタグ `v<version>`、開発版（`-SNAPSHOT`）は `master` を指すので、リリースするときは `gradle.properties` の `version` とタグを合わせてください。
 
 画像は `plugins/PlugWiki/files` に保存され、`/files/{ファイル名}` で配信されます。ページには `![説明](/files/サッカー/ball.png)` と書いて貼ります。SVG はスクリプトを含められるため受け付けません。
 

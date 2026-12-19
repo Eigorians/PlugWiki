@@ -90,7 +90,7 @@ class AiGuideTest {
         // 取れないときは GitHub の共通版（開発版の jar は master、リリース版はタグ）
         val ref = if (DefaultPages.version.endsWith("SNAPSHOT")) "master" else "v${DefaultPages.version}"
         assertEquals(ref, DefaultPages.githubRef)
-        assertContains(boot, "curl -s https://raw.githubusercontent.com/Eigorians/PlugWiki/$ref/plugwiki-core/src/main/resources/plugwiki/ai-guide.md")
+        assertContains(boot, "curl -s https://raw.githubusercontent.com/a-server-dev/PlugWiki/$ref/plugwiki-core/src/main/resources/plugwiki/ai-guide.md")
         assertTrue(boot.indexOf("/ai-guide.md") < boot.indexOf("raw.githubusercontent.com"), "Wiki が先、GitHub は控え")
         assertContains(client.get("/api/ai-guide/version").bodyAsText(), "\"githubUrl\":\"https://raw.githubusercontent.com/")
         // Wiki から配る指示書には、GitHub 用の読み替えの説明は入らない。ひな形（GitHub に置かれるもの）には入っている

@@ -45,7 +45,7 @@ import java.util.logging.Level;
  * wiki.close();
  * </pre>
  *
- * PlugWiki: https://github.com/Eigorians/PlugWiki
+ * PlugWiki: https://github.com/a-server-dev/PlugWiki
  */
 public final class PlugWikiClient implements AutoCloseable {
 

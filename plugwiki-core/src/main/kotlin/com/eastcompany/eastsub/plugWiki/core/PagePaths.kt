@@ -27,11 +27,11 @@ object PagePaths {
     /** PlugWiki 本体の jar（連携するプラグインのテストサーバー用） */
     const val PLUGIN_JAR_DOWNLOAD = "/download/PlugWiki.jar"
     /** GitHub の最新リリースの jar */
-    const val GITHUB_RELEASE_JAR = "https://github.com/Eigorians/PlugWiki/releases/latest/download/PlugWiki.jar"
+    const val GITHUB_RELEASE_JAR = "https://github.com/a-server-dev/PlugWiki/releases/latest/download/PlugWiki.jar"
 
     /** GitHub に置いた指示書のひな形（{{WIKI_URL}} などは埋まっていない共通版） */
     fun githubGuideUrl(ref: String) =
-        "https://raw.githubusercontent.com/Eigorians/PlugWiki/$ref/plugwiki-core/src/main/resources/plugwiki/ai-guide.md"
+        "https://raw.githubusercontent.com/a-server-dev/PlugWiki/$ref/plugwiki-core/src/main/resources/plugwiki/ai-guide.md"
 
     private const val MAX_LENGTH = 200
 

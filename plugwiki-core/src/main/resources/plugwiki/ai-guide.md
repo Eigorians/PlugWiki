@@ -6,7 +6,7 @@
 > - `{{WIKI_URL}}` … 依頼者が貼った文の「Wiki の URL」（例: `http://example.com:8080`）。`{{WIKI_TITLE}}` … その Wiki の名前
 > - `{{PAGES}}`（今あるページ）… `curl -s <Wiki の URL>/api/pages` で取れる。届かなければ「分からない」として進める
 > - `{{GUIDE_VERSION}}` / `{{CLIENT_VERSION}}` … 共通版では分からないので、版の確認は飛ばしてよい
-> - `{{PLUGIN_JAR}}` … `https://github.com/Eigorians/PlugWiki/releases/latest/download/PlugWiki.jar`
+> - `{{PLUGIN_JAR}}` … `https://github.com/a-server-dev/PlugWiki/releases/latest/download/PlugWiki.jar`
 > - PlugWikiClient.java を Wiki から取れないときは、この指示書と同じ場所の `plugwiki-client/src/main/java/com/eastcompany/eastsub/plugWiki/client/PlugWikiClient.java` を取る（URL の `plugwiki-core/...` の部分を差し替える）
 >
 > Wiki に届くようになったら、`curl -s <Wiki の URL>/ai-guide.md` で Wiki の版を取り直し、そちらに従う（Wiki で動いている版に合っている）。
