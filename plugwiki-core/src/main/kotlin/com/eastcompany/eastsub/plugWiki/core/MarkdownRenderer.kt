@@ -288,12 +288,47 @@ class MarkdownRenderer(
                 lastItem.appendChild(sub)
                 stack.addLast(h.level to sub)
             }
-            val link = Link("#" + st.headingIds.getValue(h), null).apply { appendChild(Text(plainText(h).trim())) }
+            val link = Link("#" + st.headingIds.getValue(h), null).apply { tocLabel(h).forEach(::appendChild) }
             val item = ListItem().apply { appendChild(Paragraph().apply { appendChild(link) }) }
             stack.last().second.appendChild(item)
             lastItem = item
         }
         return root
+    }
+
+    /**
+     * 目次の 1 行の中身。見出しの文字に、見出しの絵文字（`:diamond:` などの画像）だけを残す。
+     * 太字・色・リンクなどは外して文字にする（目次の行はリンクなので、リンクを入れ子にしない）
+     */
+    private fun tocLabel(heading: Heading): List<Node> {
+        val parts = mutableListOf<Node>()
+        val text = StringBuilder()
+        fun flush() {
+            if (text.isNotEmpty()) parts += Text(text.toString())
+            text.clear()
+        }
+        fun walk(n: Node) {
+            when {
+                n is Image && n.destination.startsWith(EMOJI_PREFIX) -> {
+                    flush()
+                    parts += Image(n.destination, n.title).apply { appendChild(Text(plainText(n))) }
+                }
+                n is Text -> text.append(n.literal)
+                n is Code -> text.append(n.literal)
+                n is SoftLineBreak || n is HardLineBreak -> text.append(' ')
+                else -> {
+                    var c = n.firstChild
+                    while (c != null) { walk(c); c = c.next }
+                }
+            }
+        }
+        var c = heading.firstChild
+        while (c != null) { walk(c); c = c.next }
+        flush()
+        // 前後の空白を落とす（plainText(h).trim() と同じ見た目にする）
+        (parts.firstOrNull() as? Text)?.let { it.literal = it.literal.trimStart(); if (it.literal.isEmpty()) parts.removeAt(0) }
+        (parts.lastOrNull() as? Text)?.let { it.literal = it.literal.trimEnd(); if (it.literal.isEmpty()) parts.removeAt(parts.size - 1) }
+        return parts
     }
 
     private inner class WikiAttributes : AttributeProvider {
