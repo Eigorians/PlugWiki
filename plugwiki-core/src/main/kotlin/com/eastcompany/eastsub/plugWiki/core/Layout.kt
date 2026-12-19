@@ -198,16 +198,13 @@ private fun DIV.pageInfo(siteTitle: String, title: String, updated: Instant?) {
     }
 }
 
-/** ページの編集・編集記録へのリンクと、誰が書いているページかの表示 */
+/** ページの編集・編集記録へのリンクと、誰が書いているページかの表示（人の編集を優先していることは編集記録に出す） */
 private fun DIV.pageTools(wiki: PlugWikiCore, path: String) {
     val meta = wiki.meta(path)
-    when {
-        meta?.kind == Source.LIVE -> span("badge live") { +"プラグインが自動で更新するページ" }
-        meta?.humanEdit != null -> span("badge human") {
-            +"${meta.humanEdit.by} さんの編集を優先中"
-            if (meta.pluginPending != null) +"（プラグインに新しい版あり）"
-        }
-        meta?.kind == Source.RESOURCE -> span("badge resource") { +"プラグインの説明ページ" }
+    when (meta?.kind) {
+        Source.LIVE -> span("badge live") { +"プラグインが自動で更新するページ" }
+        Source.RESOURCE -> span("badge resource") { +"プラグインの説明ページ" }
+        else -> {}
     }
     if (wiki.notEditableReason(path) == null) a(href = editUrl(path)) { +"編集" }
     if (meta != null) a(href = historyUrl(path)) { +"編集記録" }

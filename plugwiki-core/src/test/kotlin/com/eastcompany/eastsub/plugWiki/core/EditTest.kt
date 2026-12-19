@@ -64,6 +64,19 @@ class EditTest {
         assertTrue(notes.any { it.contains("取り込んだ") }, notes.toString())
     }
 
+    /** 人の編集を優先していることは、ページには出さず編集記録に出す */
+    @Test
+    fun humanEditNoticeIsOnTheHistoryPage() = testApplication {
+        val w = wiki()
+        w.publishPage("P/説明", "# 説明\n版1")
+        humanEdit(w, "P/説明", "# 説明\n人が直した")
+        application { wikiModule(w) }
+        val page = client.get("/pages/P/%E8%AA%AC%E6%98%8E").bodyAsText()
+        assertContains(page, "人が直した")
+        assertFalse(page.contains("優先"), "ページには出さない")
+        assertContains(client.get("/history/P/%E8%AA%AC%E6%98%8E").bodyAsText(), "Steve さんの編集を優先しています")
+    }
+
     /** パターン 1: AI が作成 → 人が編集 → AI が人の編集を取り込み、さらに変更して出す */
     @Test
     fun aiMergesHumanEditWithMark() {
