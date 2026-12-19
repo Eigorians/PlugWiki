@@ -13,6 +13,15 @@ class InventoryTest {
 
     private fun html(md: String) = renderer.render(md, takeTitle = false).html
 
+    /** custom_model_data の文字まで付けた名前は、パックに無ければアイテムのふだんの絵になる */
+    @Test
+    fun customModelDataNameFallsBack() {
+        val html = html("```inventory チェスト 1段\nminecraft.diamond.app_chat | casino.chips.red.big | minecraft.nothing.x\n```")
+        assertTrue(html.contains("/mc/diamond.png"), html)
+        assertTrue(html.contains("/mc/casino.chips.red.png"), html)
+        assertFalse(html.contains("/mc/minecraft.nothing"), html)
+    }
+
     @Test
     fun parsesChest() {
         val gui = InventoryGui.parse(

@@ -368,6 +368,7 @@ summary: /sc で開く設定画面の GUI
   - 使える名前は `GET {{WIKI_URL}}/api/emoji` の `names` で確かめられる。一覧にない名前は文字のまま表示される
   - 盾・看板・頭など、ゲームが特別な方法で描くものは絵文字にならない（チェストと旗は使える。旗は無地の色だけ）
   - リソースパックの独自アイテム（`item_model` が `casino:chips/red` など）は `:名前空間.ID:`（`/` は `.` にする → `:casino.chips.red:`）。Kotlin では `meta.itemModel?.let { "${it.namespace}.${it.key.replace('/', '.')}" }`。使える名前は `/api/emoji` の `packNames`。無ければ普通の名前を使う
+  - 見た目を `custom_model_data` の文字（`strings`）で分けているアイテム（アプリのアイコンなど）は、分けた先ごとに `:名前空間.ID.文字:`（名札 `minecraft:name_tag` の `app_chat` → `:minecraft.name_tag.app_chat:`）。ID は `item_model` があればそれ、無ければ Material。文字は `meta.customModelDataComponent.strings` の先頭（リソースパックの一番上の `select` が見る位置）。小文字・数字・`_`・`-`・`.` だけの文字が使える。2 段目より下の分け方（バッジなど）は付かない。GUI の絵（`inventory`）のマスでは、パックにその絵が無ければアイテムのふだんの絵になる
 - 行の先頭が `//` の行 → コメント。ページには出ず、編集画面でだけ見える（人の編集者へのメモに使う。編集する人には見えるので、秘密のことは書かない。コードブロックの中の `//` はそのまま出る）
 - `#contents` だけの行 → そこに見出しの目次が入る
 - `#ls(階層)` だけの行 → その階層の下のページの一覧が入る

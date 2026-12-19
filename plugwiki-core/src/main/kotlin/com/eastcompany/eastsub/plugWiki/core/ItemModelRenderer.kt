@@ -39,9 +39,12 @@ internal class ItemModelRenderer(private val assets: Assets) {
         fun texture(ns: String, path: String): ByteArray?
     }
 
-    fun render(ns: String, id: String): BufferedImage? {
+    /** [case] を指定すると、custom_model_data の文字がそれのときの見た目を描く（[customModelDataCases]） */
+    fun render(ns: String, id: String, case: String? = null): BufferedImage? {
         val def = assets.itemDefinition(ns, id)?.let { parseJson(it) } ?: return null
-        val picks = pickModels((def as? JsonObject)?.get("model") ?: return null)
+        var top = (def as? JsonObject)?.get("model") ?: return null
+        if (case != null) top = caseModel(top, case) ?: return null
+        val picks = pickModels(top)
         // composite（複数のモデルを重ねるもの）は、描けたものを順に重ねる
         val layers = picks.mapNotNull { p -> resolveModel(p.ref)?.let { m -> if (m.elements != null) render3d(m, p.tints) else render2d(m, p.tints) } }
         if (layers.size <= 1) return layers.firstOrNull()
@@ -386,6 +389,32 @@ internal class ItemModelRenderer(private val assets: Assets) {
     }
 
     companion object {
+        /** 見た目を custom_model_data の文字（strings）で分けている select か */
+        private fun isCustomModelDataSelect(o: JsonObject?): Boolean =
+            o != null && o["type"]?.jsonPrimitive?.content?.removePrefix("minecraft:") == "select" &&
+                o["property"]?.jsonPrimitive?.content?.removePrefix("minecraft:") == "custom_model_data"
+
+        private fun whenValues(c: JsonObject): List<String> = when (val w = c["when"]) {
+            is JsonArray -> w.mapNotNull { (it as? JsonPrimitive)?.content }
+            is JsonPrimitive -> listOf(w.content)
+            else -> emptyList()
+        }
+
+        /**
+         * アイテムの定義の一番上が custom_model_data の文字で見た目を分けているとき、その文字の一覧（書いてある順）。
+         * そうでなければ空。2 段目より下の分け方（バッジなど）は、ふだんの見た目で描くので数えない
+         */
+        fun customModelDataCases(definition: ByteArray): List<String> {
+            val top = ((parseJson(definition) as? JsonObject)?.get("model") as? JsonObject)?.takeIf(::isCustomModelDataSelect) ?: return emptyList()
+            return (top["cases"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.flatMap(::whenValues).distinct()
+        }
+
+        /** 一番上の分け方で、文字が [case] のときのモデル */
+        private fun caseModel(top: JsonElement, case: String): JsonElement? {
+            val o = (top as? JsonObject)?.takeIf(::isCustomModelDataSelect) ?: return null
+            return (o["cases"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.firstOrNull { case in whenValues(it) }?.get("model")
+        }
+
         const val SIZE = 64
         private const val SS = 2
 

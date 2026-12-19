@@ -75,12 +75,21 @@ class RecipePublisher(private val plugin: PlugWikiPaper) : Listener {
         else -> null
     }
 
-    /** 独自モデル（item_model）があればリソースパックの絵文字の名前、名前が付いていればその名前 */
+    /**
+     * 独自モデル（item_model）があればリソースパックの絵文字の名前、名前が付いていればその名前。
+     * custom_model_data の文字があれば、それで分けた見た目の名前（`minecraft.name_tag.app_chat`。パックに無ければ Wiki がふだんの絵にする）
+     */
     private fun item(stack: ItemStack): RecipeList.Item {
         val meta = if (stack.hasItemMeta()) stack.itemMeta else null
         val model = meta?.takeIf { it.hasItemModel() }?.itemModel
-        val name = model?.takeIf { it.namespace != "minecraft" }?.let { "${it.namespace}.${it.key.replace('/', '.')}" }
-            ?: (model?.key ?: stack.type.key.key)
+        val case = meta?.takeIf { it.hasCustomModelDataComponent() }?.customModelDataComponent?.strings?.firstOrNull()
+            ?.takeIf { CASE.matches(it) }
+        val key = model ?: stack.type.key
+        val name = when {
+            case != null -> "${key.namespace}.${key.key.replace('/', '.')}.$case"
+            key.namespace != "minecraft" -> "${key.namespace}.${key.key.replace('/', '.')}"
+            else -> key.key
+        }
         val label = when {
             meta == null -> null
             meta.hasDisplayName() -> meta.displayName()
@@ -88,5 +97,10 @@ class RecipePublisher(private val plugin: PlugWikiPaper) : Listener {
             else -> null
         }?.let { PlainTextComponentSerializer.plainText().serialize(it) }
         return RecipeList.Item(name, stack.amount, label)
+    }
+
+    private companion object {
+        /** 絵文字の名前に使える custom_model_data の文字 */
+        val CASE = Regex("""[a-z0-9_\-]+(?:\.[a-z0-9_\-]+)*""")
     }
 }
