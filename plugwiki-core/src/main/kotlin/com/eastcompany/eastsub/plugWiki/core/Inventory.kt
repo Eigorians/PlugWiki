@@ -74,7 +74,10 @@ internal class InventoryGui(
         /** ```` ```inventory ```` のブロックか */
         fun isInventory(info: String?): Boolean = info?.trim()?.split(Regex("\\s+"))?.firstOrNull()?.lowercase() == "inventory"
 
-        fun parse(info: String, body: String): InventoryGui {
+        fun parse(info0: String, body0: String): InventoryGui {
+            // プラグインがアイテム名に付けたマイクラの書式記号（§b など）は消す
+            val info = McFormat.strip(info0)
+            val body = McFormat.strip(body0)
             val rest = info.trim().removeRange(0, "inventory".length)
             val title = TITLE.find(rest)?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } }
             val words = TITLE.replace(rest, " ").trim().split(Regex("\\s+")).map { it.lowercase() }

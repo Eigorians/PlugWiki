@@ -18,6 +18,25 @@ object Parts {
 
     data class Ref(val ref: String, val resolved: String?)
 
+    /** 部品の先頭の `---` 〜 `---`（`summary: 概要`）。ページに差し込むときは出さない */
+    private val FRONT = Regex("""\A\s*---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\z)""", RegexOption.DOT_MATCHES_ALL)
+    private val SUMMARY = Regex("""^\s*(?:summary|概要)\s*[:：]\s*(.*?)\s*$""", setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
+
+    /** 部品の概要（編集画面の「部品を入れる」に出す一言）。書いていなければ null */
+    fun summary(text: String): String? =
+        FRONT.find(text.removePrefix("\uFEFF").replace("\r\n", "\n"))?.groupValues?.get(1)
+            ?.let { SUMMARY.find(it)?.groupValues?.get(1) }?.ifBlank { null }
+
+    /** 先頭の `---` 〜 `---` を除いた本文 */
+    fun body(text: String): String = text.removePrefix("\uFEFF").replace("\r\n", "\n").let { FRONT.replaceFirst(it, "") }
+
+    /** 部品のページ名 → `#part(...)` に書く名前（`KeizaiPlugin/_parts/在庫` → `KeizaiPlugin/在庫`） */
+    fun refOf(partPath: String): String {
+        val dir = partPath.substringBeforeLast("/${PagePaths.PARTS_DIR}/", "")
+        val name = partPath.substringAfterLast('/')
+        return if (dir.isEmpty()) name else "$dir/$name"
+    }
+
     /**
      * 本文の `#part(名前)` の行を、部品の中身に置き換える。コードブロックの中は置き換えない。
      * 部品の中の `#part` は置き換えない（入れ子にしない）。部品の先頭の `# 見出し` は除く。
@@ -36,7 +55,7 @@ object Parts {
             if (found == null) {
                 "\n#partbegin(${encode(MISSING_PREFIX + ref)})\n\n（部品「$ref」はまだありません。プラグインが送ると、ここに出ます）\n\n$END\n"
             } else {
-                val body = found.second.removePrefix("\uFEFF").replace("\r\n", "\n").lines()
+                val body = body(found.second).lines()
                     .dropWhile { it.isBlank() }
                     .let { if (it.firstOrNull()?.startsWith("# ") == true) it.drop(1) else it }
                     .joinToString("\n").trim()

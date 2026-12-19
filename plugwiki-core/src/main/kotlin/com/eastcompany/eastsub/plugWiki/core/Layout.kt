@@ -271,20 +271,41 @@ internal suspend fun ApplicationCall.respondPageList(wiki: PlugWikiCore) {
                     }
                 }
             }
-            val unused = wiki.unusedParts()
-            if (unused.isNotEmpty()) {
-                h2 { +"どのページでも使っていない部品" }
+            val parts = wiki.listParts()
+            if (parts.isNotEmpty()) {
+                val unused = parts.count { it.usedIn.isEmpty() }
+                h2 { id = "parts"; +"部品（${parts.size}）" }
                 p("note") {
-                    +"プラグインが送った部品のうち、どのページにも "
+                    +"プラグインが用意した部品と、それを "
                     code { +"#part(名前)" }
-                    +" が書かれていないものです。使うなら、ページの好きな場所に書き足してください。"
+                    +" で使っているページです。"
+                    if (unused > 0) {
+                        strong("part-unused") { +"どのページでも使われていない部品が $unused 個あります。" }
+                        +"使うなら、ページを編集して右クリック →「＋ 入れる」→「🧩 部品…」から入れてください。"
+                    }
                 }
-                ul {
-                    unused.forEach { path ->
-                        li {
-                            a(href = PagePaths.urlPath(path)) { +path }
-                            +" … "
-                            code { +"#part(${path.substringBefore("/${PagePaths.PARTS_DIR}/")}/${path.substringAfterLast('/')})" }
+                val titles = pages.associate { it.path to it.title }
+                table("parts-table") {
+                    thead { tr { th { +"プラグイン" }; th { +"部品" }; th { +"概要" }; th { +"使っているページ" } } }
+                    tbody {
+                        parts.forEach { p ->
+                            tr(if (p.usedIn.isEmpty()) "unused" else null) {
+                                td { +p.group }
+                                td { a(href = PagePaths.urlPath(p.path)) { +p.name } }
+                                td { +(p.summary ?: "（概要なし）") }
+                                td {
+                                    if (p.usedIn.isEmpty()) {
+                                        span("part-unused") { +"⚠ どのページでも使われていません" }
+                                        +" "
+                                        code { +"#part(${p.ref})" }
+                                    } else {
+                                        p.usedIn.forEachIndexed { i, u ->
+                                            if (i > 0) +"、"
+                                            a(href = PagePaths.urlPath(u)) { +(titles[u] ?: u) }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -408,13 +429,26 @@ internal suspend fun ApplicationCall.respondEditor(
             }
             form(action = editUrl(path), method = FormMethod.post, classes = "editor") {
                 hiddenInput(name = "base") { value = current?.let(PageMetaStore::hash) ?: "new" }
+                val session = imageSession(wiki)
                 div("editor-toolbar") {
                     button(type = ButtonType.button, classes = "open-image-picker") { +"🖼 画像を貼る" }
-                    span("note") { +"本文の上で右クリックしても貼れます。プレビューの画像は左右にドラッグすると大きさを変えられます。" }
+                    if (session != null) {
+                        span("note paste-on") {
+                            +"画像はコピー＆ペースト（Ctrl+V）かドラッグで貼れます（${session.player}・${session.expiresAt.format(DATE_TIME)} まで）。"
+                        }
+                    } else {
+                        span("note") {
+                            +"画像をコピー＆ペーストで貼るには、マイクラで "
+                            code { +"/plugwiki image" }
+                            +" を実行して、出てきたリンクを開いてください。"
+                        }
+                    }
                 }
                 div("editor-wrap") {
                     textArea(rows = "24", classes = "editor-text") {
                         name = "text"
+                        attributes["data-paste"] = if (session != null) "1" else "0"
+                        attributes["data-max-bytes"] = (wiki.config.maxFileMb.toLong() * 1024 * 1024).toString()
                         +(text ?: current ?: "# $path\n\n")
                     }
                     div("editor-preview wiki-body") { id = "editor-preview"; attributes["data-path"] = path }
@@ -466,6 +500,44 @@ internal suspend fun ApplicationCall.respondDraftSaved(wiki: PlugWikiCore, draft
                 preview.title?.let { h1("page-name") { +it } }
                 unsafe { +preview.html }
             }
+        }
+    }
+}
+
+/** 画像を貼る許可（ブラウザーのクッキー）。無ければ null */
+internal fun ApplicationCall.imageSession(wiki: PlugWikiCore): ImageAccess.Session? =
+    wiki.imageAccess.session(request.cookies[ImageAccess.COOKIE])
+
+/** 画像を貼る許可の画面（/token/ のリンクを開いた後） */
+internal suspend fun ApplicationCall.respondImageAccess(wiki: PlugWikiCore, session: ImageAccess.Session?, error: String?) {
+    val crumbs = listOf(Crumb(wiki.config.title, "/"), Crumb("画像の貼り付け", null))
+    respondWiki(wiki, "画像の貼り付け", crumbs, if (error != null) HttpStatusCode.Forbidden else HttpStatusCode.OK) {
+        pageInfo(wiki.config.title, "画像の貼り付け", null)
+        div("wiki-body") {
+            id = "wikibody"
+            if (error != null) p("error") { +error }
+            if (session != null) {
+                p {
+                    strong { +"${session.player}" }
+                    +" として、このブラウザーで画像を貼れます（${session.expiresAt.format(DATE_TIME)} まで）。"
+                }
+                p {
+                    +"編集画面の本文に、画像をコピー＆ペースト（Ctrl+V）するか、画像ファイルをドラッグしてください。"
+                    +"大きい画像は自動で縮小します。貼った画像は、下書きを保存して "
+                    code { +"/plugwiki apply" }
+                    +" で反映したときにページに保存されます（反映しなければ 30 分ほどで消えます）。"
+                }
+                form(action = "/image-access/logout", method = FormMethod.post) {
+                    button(classes = "small-button") { +"このブラウザーの許可をやめる" }
+                }
+            } else if (error == null) {
+                p {
+                    +"このブラウザーには、画像を貼る許可がありません。マイクラで "
+                    code { +"/plugwiki image" }
+                    +" を実行して、チャットに出たリンクを開いてください。"
+                }
+            }
+            p { a(href = "/") { +"トップページへ" } }
         }
     }
 }

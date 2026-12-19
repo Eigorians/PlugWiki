@@ -107,7 +107,70 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
             } catch (e: IllegalStateException) {
                 return@post call.respondEditor(wiki, path, text, e.message)
             }
+            wiki.keepInboxImages(draft.text, wiki.drafts.expiresAt(draft))
             call.respondDraftSaved(wiki, draft)
+        }
+
+        // ゲーム内の /plugwiki image で出したリンク。トークンを使い切り、このブラウザーに画像を貼る許可を渡す
+        get("${ImageAccess.TOKEN_PREFIX}{token}") {
+            call.response.headers.append("Referrer-Policy", "no-referrer")
+            call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+            val r = wiki.imageAccess.redeem(call.parameters["token"].orEmpty())
+                ?: return@get call.respondImageAccess(wiki, null, "このリンクは使えません（使用済みか、期限切れです）。マイクラでもう一度 /plugwiki image を実行してください")
+            val secure = if (wiki.config.baseUrl.startsWith("https://")) "; Secure" else ""
+            call.response.headers.append(
+                HttpHeaders.SetCookie,
+                "${ImageAccess.COOKIE}=${r.first}; Path=/; Max-Age=${wiki.imageAccess.sessionTtl.seconds}; HttpOnly; SameSite=Lax$secure",
+            )
+            // トークンの入った URL を履歴に残さないよう、すぐ別の URL へ移す
+            call.respondRedirect("/image-access")
+        }
+
+        get("/image-access") {
+            call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+            call.respondImageAccess(wiki, call.imageSession(wiki), null)
+        }
+
+        // 画像を貼る許可をやめる（共用の PC など）
+        post("/image-access/logout") {
+            wiki.imageAccess.revoke(call.request.cookies[ImageAccess.COOKIE])
+            call.response.headers.append(HttpHeaders.SetCookie, "${ImageAccess.COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
+            call.respondRedirect("/image-access")
+        }
+
+        // 編集画面に貼った画像を一時置き場に入れる（許可のある人だけ）
+        post("/api/paste") {
+            val s = call.imageSession(wiki)
+                ?: return@post call.respond(HttpStatusCode.Forbidden, "画像を貼るには、マイクラで /plugwiki image を実行して、出てきたリンクを開いてください")
+            // ほかのサイトから送らせない（画像の Content-Type はブラウザーが事前に確かめるので、ほかのサイトからは送れない）
+            if (call.request.header(HttpHeaders.ContentType)?.startsWith("image/") != true) return@post call.respond(HttpStatusCode.UnsupportedMediaType)
+            val max = wiki.config.maxFileMb.toLong() * 1024 * 1024
+            if ((call.request.contentLength() ?: 0) > max) return@post call.respond(HttpStatusCode.PayloadTooLarge, "画像が大きすぎます（上限 ${wiki.config.maxFileMb} MB）")
+            val data = call.receive<ByteArray>()
+            val e = try {
+                wiki.pasteImage(data, s.player)
+            } catch (e: IllegalArgumentException) {
+                return@post call.respond(HttpStatusCode.BadRequest, e.message ?: "画像を入れられませんでした")
+            }
+            val json = buildJsonObject {
+                put("name", e.name)
+                put("url", e.url)
+            }
+            call.respondText(json.toString(), ContentType.Application.Json)
+        }
+
+        // 中継モードのサーバーの /plugwiki image（引数なし）。画像を貼る許可のリンクを作る
+        post("/api/image-link") {
+            if (!call.authorized(wiki)) return@post call.respond(HttpStatusCode.Unauthorized)
+            val by = runCatching { Json.parseToJsonElement(call.receiveText()).jsonObject["by"]!!.jsonPrimitive.content }
+                .getOrNull()?.takeIf { it.isNotBlank() } ?: return@post call.respond(HttpStatusCode.BadRequest, "by がありません")
+            val r = wiki.issueImageLink(by)
+            val json = buildJsonObject {
+                put("ok", r.ok)
+                put("message", r.message)
+                r.url?.let { put("url", it) }
+            }
+            call.respondText(json.toString(), ContentType.Application.Json)
         }
 
         get("/history/{path...}") {
@@ -179,6 +242,8 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
         get("${ImageInbox.PREFIX}{key...}") {
             val key = call.parameters.getAll("key").orEmpty().joinToString("/")
             val e = wiki.inbox().get(key) ?: return@get call.respond(HttpStatusCode.NotFound)
+            // 貼った画像は、反映されるまで許可のある人にしか見せない（画像置き場として使われないように）
+            if (e.pasted && call.imageSession(wiki) == null) return@get call.respond(HttpStatusCode.NotFound)
             val data = wiki.inbox().read(e) ?: return@get call.respond(HttpStatusCode.NotFound)
             call.response.headers.append("X-Content-Type-Options", "nosniff")
             call.response.headers.append(HttpHeaders.CacheControl, "no-cache")
@@ -188,12 +253,32 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
         // 一時画像の一覧（編集画面の「画像を貼る」で使う。新しい順）
         get("/api/inbox") {
             val json = buildJsonArray {
-                wiki.inbox().list().forEach { e ->
+                wiki.inbox().list().filterNot { it.pasted }.forEach { e ->
                     addJsonObject {
                         put("player", e.player)
                         put("name", e.name)
                         put("url", e.url)
                         put("at", e.at.toString())
+                    }
+                }
+            }
+            call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+            call.respondText(json.toString(), ContentType.Application.Json)
+        }
+
+        // 部品の一覧（編集画面の「部品を入れる」で使う）。?path= のページで使っているかも返す
+        get("/api/parts") {
+            val path = call.request.queryParameters["path"]?.let(PagePaths::normalize)
+            val json = buildJsonArray {
+                wiki.listParts(path).forEach { p ->
+                    addJsonObject {
+                        put("path", p.path)
+                        put("group", p.group)
+                        put("name", p.name)
+                        put("ref", p.ref)
+                        p.summary?.let { put("summary", it) }
+                        put("used", p.used)
+                        putJsonArray("usedIn") { p.usedIn.forEach { add(it) } }
                     }
                 }
             }
@@ -329,6 +414,19 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
                 r.url?.let { put("url", it) }
             }
             call.respondText(json.toString(), ContentType.Application.Json)
+        }
+
+        // 荒らしの編集をまとめて戻す（中継モードのサーバーから、管理者のコマンドで呼ばれる）
+        post("/api/revert") {
+            if (!call.authorized(wiki)) return@post call.respond(HttpStatusCode.Unauthorized)
+            val o = runCatching { Json.parseToJsonElement(call.receiveText()).jsonObject }.getOrNull()
+                ?: return@post call.respond(HttpStatusCode.BadRequest)
+            val player = o["player"]?.jsonPrimitive?.content.orEmpty()
+            val hours = o["hours"]?.jsonPrimitive?.content?.toLongOrNull() ?: 24
+            val by = o["by"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() } ?: return@post call.respond(HttpStatusCode.BadRequest, "by がありません")
+            val apply = o["apply"]?.jsonPrimitive?.content?.toBoolean() ?: false
+            val r = wiki.revertPlayer(player, java.time.Instant.now().minus(java.time.Duration.ofHours(hours.coerceIn(1, 24 * 30))), by, apply)
+            call.respondText(RevertJson.encode(r).toString(), ContentType.Application.Json)
         }
 
         // 編集記録（AI が人の編集を取り込むときに見る）

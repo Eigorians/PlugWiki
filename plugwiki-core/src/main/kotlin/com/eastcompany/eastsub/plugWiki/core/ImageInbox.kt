@@ -49,7 +49,10 @@ class ImageInbox(
      * @property player 入れたプレイヤー（フォルダ名）
      * @property name 入れた人が付けた名前。本保存のファイル名にも使う
      */
-    data class Entry(val player: String, val name: String, val ext: String, val at: Instant, val source: String) {
+    data class Entry(val player: String, val name: String, val ext: String, val at: Instant, val source: String, val until: Instant) {
+        /** 編集画面に貼った画像（許可のある人にしか見せない） */
+        val pasted: Boolean get() = source == PASTED
+
         /** 置き場の中の相対パス（`Steve/ボール.png`） */
         val key: String get() = "$player/$name.$ext"
         val fileName: String get() = "$name.$ext"
@@ -75,7 +78,7 @@ class ImageInbox(
      * 画像を置く。同じ人が同じ名前で入れたら置き換える。
      * @throws IllegalArgumentException 名前が不正・画像でない・大きすぎる・置き場がいっぱいのとき（メッセージは利用者向け）
      */
-    fun add(data: ByteArray, player: String, name: String, source: String, now: Instant = Instant.now()): Entry {
+    fun add(data: ByteArray, player: String, name: String, source: String, now: Instant = Instant.now(), life: Duration = ttl): Entry {
         val folder = cleanPlayer(player)
         val clean = cleanName(name) ?: throw IllegalArgumentException("名前に使える文字がありません: $name")
         require(data.size <= maxBytes) { "画像が大きすぎます（上限 ${maxBytes / 1024 / 1024} MB）" }
@@ -85,11 +88,11 @@ class ImageInbox(
             expire(now)
             entries.filter { it.player == folder && it.name == clean }.forEach(::remove)
             require(entries.count { it.player == folder } < maxPerPlayer) {
-                "一時置き場の画像が多すぎます（1 人 $maxPerPlayer 枚まで。${ttl.toHours()} 時間で消えます）"
+                "一時置き場の画像が多すぎます（1 人 $maxPerPlayer 枚まで。使わなかった画像はしばらくすると消えます）"
             }
             // 全体の上限を超えたら、古いものから消す
             while (entries.size >= maxTotal) remove(entries.minBy { it.at })
-            val e = Entry(folder, clean, type.extensions.first(), now, source)
+            val e = Entry(folder, clean, type.extensions.first(), now, source, now.plus(life))
             val file = fileOf(e)
             file.parent.createDirectories()
             Files.write(file, data)
@@ -97,6 +100,13 @@ class ImageInbox(
             save()
             return e
         }
+    }
+
+    /** 下書きで使っている画像は、下書きが消えるまで残す（短くはしない） */
+    fun extend(keys: Collection<String>, until: Instant) = synchronized(lock) {
+        var changed = false
+        entries.replaceAll { e -> if (e.key in keys && e.until < until) e.copy(until = until).also { changed = true } else e }
+        if (changed) save()
     }
 
     /** 本保存した画像を置き場から消す */
@@ -114,7 +124,7 @@ class ImageInbox(
     }
 
     private fun expire(now: Instant) {
-        val old = entries.filter { it.at.plus(ttl) <= now }
+        val old = entries.filter { it.until <= now }
         if (old.isEmpty()) return
         old.forEach(::remove)
         save()
@@ -128,6 +138,7 @@ class ImageInbox(
                 Entry(
                     o["player"]!!.jsonPrimitive.content, o["name"]!!.jsonPrimitive.content, o["ext"]!!.jsonPrimitive.content,
                     Instant.parse(o["at"]!!.jsonPrimitive.content), o["source"]?.jsonPrimitive?.content.orEmpty(),
+                    o["until"]?.jsonPrimitive?.content?.let(Instant::parse) ?: Instant.parse(o["at"]!!.jsonPrimitive.content).plus(ttl),
                 )
             }.filter { fileOf(it).exists() }.toMutableList()
         }.getOrElse { mutableListOf() }
@@ -139,7 +150,7 @@ class ImageInbox(
             entries.forEach { e ->
                 addJsonObject {
                     put("player", e.player); put("name", e.name); put("ext", e.ext)
-                    put("at", e.at.toString()); put("source", e.source)
+                    put("at", e.at.toString()); put("source", e.source); put("until", e.until.toString())
                 }
             }
         }
@@ -155,6 +166,9 @@ class ImageInbox(
     companion object {
         /** 一時置き場の画像の URL（編集画面とプレビューで使う。apply すると /files/ に置き換わる） */
         const val PREFIX = "/inbox/"
+
+        /** 編集画面に貼った画像の source */
+        const val PASTED = "paste"
 
         private val BAD = Regex("""[\\/:*?"<>|#%&{}\[\]()!^~`'.\s\u0000-\u001f]+""")
 

@@ -112,6 +112,55 @@ class RelayWiki(
     }
 
     /** 画像の一時置き場への追加もメインの Wiki で行う（メインが URL から画像を取る。メインスレッドで呼ばない） */
+    /** `/plugwiki revert`：メインの Wiki に、荒らしの編集をまとめて戻してもらう */
+    fun revertPlayer(player: String, hours: Long, by: String, apply: Boolean): PlugWikiCore.RevertResult {
+        val body = kotlinx.serialization.json.buildJsonObject {
+            put("player", kotlinx.serialization.json.JsonPrimitive(player))
+            put("hours", kotlinx.serialization.json.JsonPrimitive(hours))
+            put("by", kotlinx.serialization.json.JsonPrimitive(by))
+            put("apply", kotlinx.serialization.json.JsonPrimitive(apply))
+        }
+        val req = write("/api/revert")
+            .header("Content-Type", "application/json")
+            .timeout(java.time.Duration.ofSeconds(60))
+            .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
+            .build()
+        val res = try {
+            send(req)
+        } catch (e: Exception) {
+            return PlugWikiCore.RevertResult(false, "メインの Wiki（$baseUrl）に届きません: $e")
+        }
+        if (res.statusCode() == 401) return PlugWikiCore.RevertResult(false, "メインの Wiki に API キーを断られました。config.yml の api-key を確認してください")
+        if (res.statusCode() == 404) return PlugWikiCore.RevertResult(false, "メインの Wiki の PlugWiki が古いため使えません。メインの PlugWiki を更新してください")
+        return runCatching { RevertJson.decode(Json.parseToJsonElement(res.body()).jsonObject) }
+            .getOrElse { PlugWikiCore.RevertResult(false, "メインの Wiki から思わぬ応答がありました: HTTP ${res.statusCode()}") }
+    }
+
+    /** `/plugwiki image`（引数なし）：メインの Wiki に、画像を貼る許可のリンクを作ってもらう */
+    fun issueImageLink(by: String): PlugWikiCore.ImageResult {
+        val body = kotlinx.serialization.json.buildJsonObject { put("by", kotlinx.serialization.json.JsonPrimitive(by)) }
+        val req = write("/api/image-link")
+            .header("Content-Type", "application/json")
+            .timeout(java.time.Duration.ofSeconds(20))
+            .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
+            .build()
+        val res = try {
+            send(req)
+        } catch (e: Exception) {
+            return PlugWikiCore.ImageResult(false, "メインの Wiki（$baseUrl）に届きません: $e")
+        }
+        if (res.statusCode() == 401) return PlugWikiCore.ImageResult(false, "メインの Wiki に API キーを断られました。config.yml の api-key を確認してください")
+        if (res.statusCode() == 404) return PlugWikiCore.ImageResult(false, "メインの Wiki の PlugWiki が古いため使えません。メインの PlugWiki を更新してください")
+        return runCatching {
+            val o = Json.parseToJsonElement(res.body()).jsonObject
+            PlugWikiCore.ImageResult(
+                ok = o["ok"]!!.jsonPrimitive.content.toBoolean(),
+                message = o["message"]!!.jsonPrimitive.content,
+                url = o["url"]?.jsonPrimitive?.contentOrNull,
+            )
+        }.getOrElse { PlugWikiCore.ImageResult(false, "メインの Wiki から思わぬ応答がありました: HTTP ${res.statusCode()}") }
+    }
+
     fun addImage(name: String, url: String, by: String): PlugWikiCore.ImageResult {
         val body = kotlinx.serialization.json.buildJsonObject {
             put("name", kotlinx.serialization.json.JsonPrimitive(name))

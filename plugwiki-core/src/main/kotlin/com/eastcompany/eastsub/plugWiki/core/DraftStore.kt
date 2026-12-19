@@ -30,6 +30,8 @@ class DraftStore(
 
     val ttlMinutes: Long get() = ttl.toMinutes()
 
+    fun expiresAt(d: Draft): Instant = d.expiresAt(ttl)
+
     /** @throws IllegalStateException 下書きが多すぎるとき */
     @Synchronized
     fun create(path: String, text: String, baseHash: String?, client: String, now: Instant = Instant.now()): Draft {

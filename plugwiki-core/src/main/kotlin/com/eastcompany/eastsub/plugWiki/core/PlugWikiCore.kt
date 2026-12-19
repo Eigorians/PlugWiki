@@ -190,6 +190,9 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
 
     internal fun inbox(): ImageInbox = inbox
 
+    /** Web の編集画面で画像を貼ってよい人（ゲーム内の `/plugwiki image` で出すリンクで許可する） */
+    internal val imageAccess = ImageAccess()
+
     // ---- 画像の一時置き場 ----
 
     data class ImageResult(val ok: Boolean, val message: String, val url: String? = null)
@@ -214,6 +217,43 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         }
     }
 
+    /**
+     * ゲーム内の `/plugwiki image`（引数なし）。開くとそのブラウザーで画像を貼れるようになるリンクを作る。
+     * リンクは 1 回だけ使え、すぐ切れる
+     */
+    fun issueImageLink(by: String): ImageResult = try {
+        val token = imageAccess.issue(by)
+        ImageResult(
+            true,
+            "このリンクを開くと、そのブラウザーで ${imageAccess.sessionHours} 時間、編集画面に画像をコピー＆ペーストできます" +
+                "（リンクは ${imageAccess.tokenMinutes} 分以内に 1 回だけ使えます。人に渡さないでください）",
+            config.baseUrl + ImageAccess.TOKEN_PREFIX + token,
+        )
+    } catch (e: IllegalStateException) {
+        ImageResult(false, e.message ?: "リンクを作れませんでした")
+    }
+
+    /**
+     * 編集画面に貼った画像を一時置き場に入れる。下書きを保存しなければ [PASTE_LIFE] で消える
+     * （保存すると、その下書きが消えるまで延びる）。
+     * @throws IllegalArgumentException 画像でない・大きすぎる・多すぎる（メッセージは利用者向け）
+     */
+    internal fun pasteImage(data: ByteArray, player: String, now: Instant = Instant.now()): ImageInbox.Entry {
+        imageAccess.countPaste(player, now)
+        val id = java.util.UUID.randomUUID().toString().replace("-", "").take(8)
+        return inbox.add(data, player, "画像-$id", ImageInbox.PASTED, now, PASTE_LIFE)
+    }
+
+    private val PASTE_LIFE: java.time.Duration = java.time.Duration.ofMinutes(30)
+
+    /** 下書きで使っている一時画像を、その下書きが消えるまで残す */
+    internal fun keepInboxImages(text: String, until: Instant) {
+        val keys = ImageInbox.REFERENCE.findAll(text)
+            .map { m -> runCatching { java.net.URLDecoder.decode(m.groupValues[1].replace("+", "%2B"), Charsets.UTF_8) }.getOrDefault(m.groupValues[1]) }
+            .toSet()
+        if (keys.isNotEmpty()) inbox.extend(keys, until)
+    }
+
     /** 本文で使っている一時画像のうち、置き場に無いもの（無ければ null） */
     internal fun missingInboxImage(text: String): String? = ImageInbox.REFERENCE.findAll(text)
         .map { m -> runCatching { java.net.URLDecoder.decode(m.groupValues[1].replace("+", "%2B"), Charsets.UTF_8) }.getOrDefault(m.groupValues[1]) }
@@ -230,7 +270,7 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
             if (encoded in replacements) continue
             val key = runCatching { java.net.URLDecoder.decode(encoded.replace("+", "%2B"), Charsets.UTF_8) }.getOrDefault(encoded)
             val entry = inbox.get(key)
-                ?: return Result.failure(IllegalStateException("下書きで使っている一時画像「$key」が消えています（${inbox.ttlHours} 時間で消えます）。もう一度 /plugwiki image で入れて、貼り直してください"))
+                ?: return Result.failure(IllegalStateException("下書きで使っている一時画像「$key」が消えています（期限切れ）。画像を貼り直して、下書きを保存し直してください"))
             val data = inbox.read(entry) ?: return Result.failure(IllegalStateException("一時画像「$key」を読めません"))
             // 同じ名前の別の画像がページにあれば、番号を付けて分ける
             var target = "$path/${entry.name}.${entry.ext}"
@@ -257,7 +297,11 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
      *
      * @param relay 中継サーバーのプラグインから届いた書き込み。このサーバーのプラグインが書いたページなら書き込まない
      */
-    internal fun write(path: String, text: String, source: Source, by: String?, now: Instant = Instant.now(), relay: Boolean = false): WriteResult {
+    internal fun write(
+        path: String, text: String, source: Source, by: String?, now: Instant = Instant.now(), relay: Boolean = false,
+        /** 人の書き込みの、編集記録に残す説明（null なら「作成」「編集」） */
+        note: String? = null,
+    ): WriteResult {
         val p = PagePaths.require(path)
         if (source != Source.HUMAN) {
             if (relay && p in localPluginPages) {
@@ -266,7 +310,7 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
             }
             if (!relay) localPluginPages += p
         }
-        return writeNow(p, text, source, by, now).also {
+        return writeNow(p, text, source, by, now, note).also {
             if (it == WriteResult.WRITTEN) {
                 // 編集記録から外れた（古くなった）版のファイルを消す
                 revisions.prune(p, metas.get(p)?.history?.mapNotNull { e -> e.rev }?.toSet().orEmpty())
@@ -282,7 +326,7 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         return revisions.read(p, id)
     }
 
-    private fun writeNow(path: String, text: String, source: Source, by: String?, now: Instant): WriteResult {
+    private fun writeNow(path: String, text: String, source: Source, by: String?, now: Instant, humanNote: String? = null): WriteResult {
         val p = PagePaths.require(path)
         synchronized(writeLock) {
             val current = store.read(p)
@@ -359,7 +403,7 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
 
                 Source.HUMAN -> {
                     store.write(p, text)
-                    if (currentHash != newHash) noteWithRevision(Source.HUMAN, by, if (current == null) "作成" else "編集", text)
+                    if (currentHash != newHash) noteWithRevision(Source.HUMAN, by, humanNote ?: if (current == null) "作成" else "編集", text)
                     val human = if (meta.kind == Source.RESOURCE) PageMeta.HumanEdit(by ?: "不明", MergeMark.truncate(now)) else meta.humanEdit
                     metas.update(p) { meta.copy(hash = newHash, humanEdit = human, history = history) }
                     return if (currentHash == newHash) WriteResult.UNCHANGED else WriteResult.WRITTEN
@@ -386,6 +430,73 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     // ---- 下書き ----
 
     data class ApplyResult(val ok: Boolean, val message: String, val path: String? = null, val url: String? = null)
+
+    // ---- 荒らしの編集をまとめて戻す ----
+
+    /** まとめて戻すときの、ページごとの扱い */
+    enum class RevertAction { RESTORE, DELETE, SKIP }
+
+    data class RevertItem(val path: String, val action: RevertAction, val reason: String)
+
+    data class RevertResult(val ok: Boolean, val message: String, val items: List<RevertItem> = emptyList())
+
+    /**
+     * [player] が [since] より後に Web で書いた編集を、ページごとにまとめて戻す（荒らし対策。ゲーム内の管理者のコマンド）。
+     * - その人の編集の後に誰も書いていないページ → その人が編集する前の版に戻す（[by] の名前で、記録にも残る）
+     * - その人が作ったページ → 消す
+     * - その人の後に別の人やプラグインが書き換えたページ → 戻さない（編集記録から手で戻す）
+     * @param apply false なら何をするかだけを返す（確認用）
+     */
+    fun revertPlayer(player: String, since: Instant, by: String, apply: Boolean, now: Instant = Instant.now()): RevertResult {
+        val name = player.trim()
+        if (name.isEmpty()) return RevertResult(false, "プレイヤーの名前を指定してください")
+        val items = ArrayList<RevertItem>()
+        val plans = ArrayList<Triple<String, String?, Boolean>>() // ページ, 戻す本文（null は消す）, プラグインの版に戻るか
+        for ((p, meta) in metas.all().toSortedMap()) {
+            val h = meta.history
+            val first = h.indexOfFirst { it.source == Source.HUMAN && it.by.equals(name, ignoreCase = true) && it.at.isAfter(since) }
+            if (first < 0) continue
+            // その人の編集より後に、本文を変えた別の書き込みがあるか
+            val later = h.drop(first + 1).firstOrNull { it.rev != null && !(it.source == Source.HUMAN && it.by.equals(name, ignoreCase = true)) }
+            if (later != null) {
+                items += RevertItem(p, RevertAction.SKIP, "後から ${later.by ?: "プラグイン"} が書き換えています（編集記録から手で戻してください）")
+                continue
+            }
+            val before = h.take(first).lastOrNull { it.rev != null }
+            if (before == null) {
+                val created = h.firstOrNull { it.rev != null }?.let { it.source == Source.HUMAN && it.by.equals(name, ignoreCase = true) } ?: true
+                if (created) {
+                    items += RevertItem(p, RevertAction.DELETE, "$name が作ったページなので消します（元に戻せません）")
+                    plans += Triple(p, null, false)
+                } else {
+                    items += RevertItem(p, RevertAction.SKIP, "編集する前の版が残っていません（古すぎて記録から消えています）")
+                }
+                continue
+            }
+            val text = revisions.read(p, before.rev!!)
+            if (text == null) {
+                items += RevertItem(p, RevertAction.SKIP, "編集する前の版のファイルが見つかりません")
+                continue
+            }
+            items += RevertItem(p, RevertAction.RESTORE, "${MergeMark.format(before.at)} の版に戻します")
+            plans += Triple(p, text, before.source == Source.RESOURCE)
+        }
+        if (items.isEmpty()) return RevertResult(false, "$name が書いた編集は見つかりませんでした")
+        if (!apply) return RevertResult(true, "${items.count { it.action != RevertAction.SKIP }} ページを戻せます", items)
+
+        var done = 0
+        for ((p, text, pluginVersion) in plans) {
+            if (text == null) {
+                if (deletePage(p, relay = false)) done++
+            } else {
+                write(p, text, Source.HUMAN, by, now, note = "$name さんの編集をまとめて戻した")
+                // プラグインの説明ページがプラグインの版に戻ったなら、「人の編集あり」の印は外す
+                if (pluginVersion) metas.update(p) { it.copy(humanEdit = null, hash = PageMetaStore.hash(text)) }
+                done++
+            }
+        }
+        return RevertResult(true, "$name の編集を $done ページ戻しました", items)
+    }
 
     /** Web で書いた下書きを、ゲーム内でコマンドを実行した人の名前で反映する */
     fun applyDraft(code: String, by: String): ApplyResult {
@@ -528,21 +639,46 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     }
 
     /**
-     * どのページの `#part` からも使われていない部品（プラグインが送ったが、人がページから外したものなど）。
-     * 全ページを読むので、ページ一覧の画面でだけ使う
+     * 部品の一覧（編集画面の「部品を入れる」用）。
+     * @property group どのプラグインの部品か（ページ名の先頭の階層。無ければ「共通」）
+     * @property ref `#part(...)` に書く名前
+     * @property usedIn この部品を `#part` で使っているページ（空ならどこでも使われていない）
+     * @property used [listParts] に渡したページで、もう使っているか
      */
-    internal fun unusedParts(): List<String> {
+    data class PartInfo(
+        val path: String, val group: String, val name: String, val ref: String, val summary: String?,
+        val usedIn: List<String>, val used: Boolean,
+    )
+
+    /** 全ページを読んで、部品のページ名 → それを使っているページ（名前順）を作る */
+    private fun partUsage(all: List<String>): Map<String, List<String>> {
+        val usage = HashMap<String, MutableList<String>>()
+        for (p in all) {
+            if (PagePaths.isSpecial(p)) continue
+            val text = store.read(p) ?: continue
+            if (!text.contains("#part(")) continue
+            Parts.references(text, p) { store.find(it) != null }.mapNotNull { it.resolved }.toSet()
+                .forEach { usage.getOrPut(it) { mutableListOf() } += p }
+        }
+        return usage.mapValues { it.value.sorted() }
+    }
+
+    /** 部品の一覧（プラグインごと・名前順）と、それぞれを使っているページ */
+    internal fun listParts(pagePath: String? = null): List<PartInfo> {
         val all = store.list().map { it.path }
         val parts = all.filter(PagePaths::isPart)
         if (parts.isEmpty()) return emptyList()
-        val used = HashSet<String>()
-        for (p in all) {
-            if (PagePaths.isPart(p)) continue
-            val text = store.read(p) ?: continue
-            Parts.references(text, p) { store.find(it) != null }.mapNotNullTo(used) { it.resolved }
-        }
-        return parts.filterNot { it in used }.sorted()
+        val usage = partUsage(all)
+        return parts.map { path ->
+            val ref = Parts.refOf(path)
+            val group = path.substringBefore("/${PagePaths.PARTS_DIR}/", "").substringBefore('/').ifEmpty { "共通" }
+            val usedIn = usage[path].orEmpty()
+            PartInfo(path, group, path.substringAfterLast('/'), ref, store.read(path)?.let(Parts::summary), usedIn, pagePath != null && pagePath in usedIn)
+        }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, PartInfo::group).thenBy(String.CASE_INSENSITIVE_ORDER, PartInfo::name))
     }
+
+    /** どのページの `#part` からも使われていない部品（プラグインが送ったが、人がページから外したものなど） */
+    internal fun unusedParts(): List<String> = listParts().filter { it.usedIn.isEmpty() }.map { it.path }.sorted()
 
     private fun titleOf(path: String, text: String?): String =
         text?.let(MarkdownRenderer::extractTitle) ?: defaultTitle(path)

@@ -35,6 +35,10 @@ pages-dir: pages
 files-dir: files
 max-image-size-mb: 5
 
+# 画像の一時置き場（編集画面に貼った画像を、反映されるまで置く場所）。空ならプラグインフォルダの image-inbox
+# 書き込みが多いので、容量に余裕のある HDD に置くのがおすすめ（例: D:/plugwiki-inbox。絶対パスも書ける）
+image-inbox-dir: ""
+
 # Markdown の中に書いた HTML をそのまま出すか（信頼できる人しか書かないなら true でもよい）
 allow-html: false
 

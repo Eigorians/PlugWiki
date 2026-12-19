@@ -12,6 +12,8 @@ import net.kyori.adventure.text.format.TextDecoration
  * /plugwiki status   … 起動状態とページ数（plugwiki.admin）
  * /plugwiki reload   … config.yml を読み直して再起動（plugwiki.admin）
  * /plugwiki apply <番号> … Web で書いた下書きを、自分の名前でページに反映（plugwiki.edit）
+ * /plugwiki revert <プレイヤー> [時間] [confirm] … その人が Web で書いた編集をまとめて戻す（plugwiki.admin。confirm なしは確認だけ）
+ * /plugwiki image   … 編集画面に画像をコピー＆ペーストできるようにするリンクを出す（plugwiki.edit）
  * /plugwiki image <名前> <URL> … URL の画像を一時置き場に入れる。編集画面の「画像を貼る」で選べる（plugwiki.edit）
  */
 class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
@@ -61,12 +63,48 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
                 }
             }
 
+            "revert" -> {
+                if (!sender.hasPermission(ADMIN)) return noPermission(source)
+                val player = args.getOrNull(1) ?: return sender.sendMessage(
+                    Component.text("使い方: /plugwiki revert <プレイヤー> [時間（省くと 24）] [confirm]（confirm なしは、何を戻すかの確認だけ）", NamedTextColor.RED),
+                )
+                val hours = args.getOrNull(2)?.takeUnless { it.equals("confirm", true) }?.toLongOrNull()?.coerceIn(1, 24 * 30) ?: 24
+                val apply = args.drop(2).any { it.equals("confirm", true) }
+                plugin.revertPlayer(player, hours, sender.name, apply) { r ->
+                    val lines = plugin.wiki.revertLines(r)
+                    sender.sendMessage(Component.text(lines.first(), if (r.ok) NamedTextColor.GREEN else NamedTextColor.RED))
+                    lines.drop(1).forEach { sender.sendMessage(Component.text(it, NamedTextColor.GRAY)) }
+                    if (r.ok && !apply && r.items.any { it.action != com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.RevertAction.SKIP }) {
+                        val cmd = "/plugwiki revert $player $hours confirm"
+                        sender.sendMessage(
+                            Component.text("実行するには ", NamedTextColor.YELLOW)
+                                .append(Component.text(cmd, NamedTextColor.AQUA).decorate(TextDecoration.UNDERLINED).clickEvent(ClickEvent.suggestCommand(cmd)))
+                                .append(Component.text("（クリックで入力欄に入ります）", NamedTextColor.YELLOW)),
+                        )
+                    }
+                }
+            }
+
             "image" -> {
                 if (!sender.hasPermission(EDIT)) return noPermission(source)
+                if (args.size == 1) {
+                    if (sender !is org.bukkit.entity.Player) return sender.sendMessage(Component.text("ゲーム内のプレイヤーだけが使えます", NamedTextColor.RED))
+                    plugin.issueImageLink(sender.name) { r ->
+                        var msg = Component.text(r.message, if (r.ok) NamedTextColor.GREEN else NamedTextColor.RED)
+                        r.url?.let { u ->
+                            msg = msg.append(
+                                Component.text(" [ここを開く]", NamedTextColor.AQUA).decorate(TextDecoration.UNDERLINED)
+                                    .clickEvent(ClickEvent.openUrl(u)),
+                            )
+                        }
+                        sender.sendMessage(msg)
+                    }
+                    return
+                }
                 val name = args.getOrNull(1)
                 val url = args.getOrNull(2)
                 if (name == null || url == null || args.size > 3) return sender.sendMessage(
-                    Component.text("使い方: /plugwiki image <名前> <URL>（URL は imgur などの画像の直リンク https://i.imgur.com/xxxx.png）", NamedTextColor.RED),
+                    Component.text("使い方: /plugwiki image（編集画面に画像を貼れるようにする）か /plugwiki image <名前> <URL>（URL は imgur などの画像の直リンク）", NamedTextColor.RED),
                 )
                 sender.sendMessage(Component.text("画像を取得しています…", NamedTextColor.GRAY))
                 plugin.addImage(name, url, sender.name) { r ->
@@ -78,7 +116,7 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
                 }
             }
 
-            else -> sender.sendMessage(Component.text("使い方: /plugwiki [status|reload|apply <番号>|image <名前> <URL>]", NamedTextColor.RED))
+            else -> sender.sendMessage(Component.text("使い方: /plugwiki [status|reload|apply <番号>|image|revert <プレイヤー>]", NamedTextColor.RED))
         }
     }
 
@@ -86,7 +124,7 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
         if (args.size > 1) return emptyList()
         val prefix = args.firstOrNull().orEmpty().lowercase()
         val subs = buildList {
-            if (source.sender.hasPermission(ADMIN)) addAll(listOf("status", "reload"))
+            if (source.sender.hasPermission(ADMIN)) addAll(listOf("status", "reload", "revert"))
             if (source.sender.hasPermission(EDIT)) addAll(listOf("apply", "image"))
         }
         return subs.filter { it.startsWith(prefix) }

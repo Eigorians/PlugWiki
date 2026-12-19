@@ -12,6 +12,8 @@ data class WikiConfig(
     val pagesDir: Path,
     /** 画像の保存先。null ならページの保存先の隣の files フォルダ */
     val filesDir: Path? = null,
+    /** 画像の一時置き場。null ならページの保存先の隣の image-inbox フォルダ（容量の大きい HDD に置いてもよい） */
+    val inboxDir: Path? = null,
     /** 画像 1 枚の上限（MB） */
     val maxFileMb: Int = 5,
     val apiKey: String,
@@ -54,7 +56,7 @@ data class WikiConfig(
 
     /** /plugwiki image で入れた画像の一時置き場 */
     val resolvedInboxDir: Path
-        get() = pagesDir.toAbsolutePath().normalize().resolveSibling("image-inbox")
+        get() = inboxDir?.toAbsolutePath()?.normalize() ?: pagesDir.toAbsolutePath().normalize().resolveSibling("image-inbox")
 
     /** リソースパックの絵文字を描いて保存しておく場所（リソースパックのフォルダとは別） */
     val resolvedPackEmojiDir: Path

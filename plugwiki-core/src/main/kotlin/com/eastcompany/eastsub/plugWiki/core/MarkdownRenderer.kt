@@ -6,6 +6,9 @@ import org.commonmark.ext.gfm.tables.TableCell
 import org.commonmark.ext.gfm.tables.TablesExtension
 import org.commonmark.node.AbstractVisitor
 import org.commonmark.node.BulletList
+import org.commonmark.node.Code
+import org.commonmark.node.HardLineBreak
+import org.commonmark.node.SoftLineBreak
 import org.commonmark.node.CustomBlock
 import org.commonmark.node.Heading
 import org.commonmark.node.Image
@@ -21,7 +24,6 @@ import org.commonmark.renderer.NodeRenderer
 import org.commonmark.renderer.html.AttributeProvider
 import org.commonmark.renderer.html.HtmlNodeRendererContext
 import org.commonmark.renderer.html.HtmlRenderer
-import org.commonmark.renderer.text.TextContentRenderer
 import java.util.IdentityHashMap
 
 /**
@@ -88,6 +90,7 @@ class MarkdownRenderer(
         wrapRegions(doc)
         InventoryGui.transform(doc)
         val cellStyles = Colors.apply(doc)
+        McFormat.apply(doc)
         var title: String? = null
         val first = doc.firstChild
         if (takeTitle && first is Heading && first.level == 1) {
@@ -365,15 +368,28 @@ class MarkdownRenderer(
         private val TOC_MARKER = Regex("""#contents(\(\))?""")
         private val LS_MARKER = Regex("""#ls(?:\((.*)\))?""")
         private val TITLE_LINE = Regex("""^#\s+(.+?)\s*#*\s*$""")
-        private val textRenderer = TextContentRenderer.builder().build()
 
         /** 先頭行の `# 見出し` をタイトルとして返す（全体をパースしない軽量版） */
         fun extractTitle(markdown: String): String? {
             val firstLine = markdown.removePrefix("﻿").lineSequence().firstOrNull { it.isNotBlank() } ?: return null
-            return TITLE_LINE.matchEntire(firstLine.trim())?.groupValues?.get(1)
+            return TITLE_LINE.matchEntire(firstLine.trim())?.groupValues?.get(1)?.let(McFormat::strip)
         }
 
-        private fun plainText(node: Node): String = textRenderer.render(node)
+        /** 見出しなどの文字だけを取り出す（色の付いた部分 [ColorSpan] の中も読む） */
+        private fun plainText(node: Node): String = buildString {
+            fun walk(n: Node) {
+                when (n) {
+                    is Text -> append(n.literal)
+                    is Code -> append(n.literal)
+                    is SoftLineBreak, is HardLineBreak -> append(' ')
+                    else -> {
+                        var c = n.firstChild
+                        while (c != null) { walk(c); c = c.next }
+                    }
+                }
+            }
+            walk(node)
+        }
     }
 }
 

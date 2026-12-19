@@ -55,6 +55,24 @@ class PlugWikiPaper : JavaPlugin() {
         })
     }
 
+    /** /plugwiki revert：荒らしの編集をまとめて戻す。ページを読み書きするので非同期で */
+    fun revertPlayer(player: String, hours: Long, by: String, apply: Boolean, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.RevertResult) -> Unit) {
+        server.scheduler.runTaskAsynchronously(this, Runnable {
+            val result = wiki.revertPlayer(player, hours, by, apply)
+            if (apply && result.ok) logger.info("$by が Wiki の $player の編集（$hours 時間）をまとめて戻しました: ${result.message}")
+            server.scheduler.runTask(this, Runnable { done(result) })
+        })
+    }
+
+    /** /plugwiki image（引数なし）：画像を貼る許可のリンク。中継モードは通信するので非同期で */
+    fun issueImageLink(by: String, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.ImageResult) -> Unit) {
+        server.scheduler.runTaskAsynchronously(this, Runnable {
+            val result = wiki.issueImageLink(by)
+            if (result.ok) logger.info("$by に Wiki の画像を貼る許可のリンクを出しました")
+            server.scheduler.runTask(this, Runnable { done(result) })
+        })
+    }
+
     /** /plugwiki image：URL から画像を取るので非同期で実行し、結果はメインスレッドで返す */
     fun addImage(name: String, url: String, by: String, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.ImageResult) -> Unit) {
         server.scheduler.runTaskAsynchronously(this, Runnable {
@@ -87,6 +105,8 @@ class PlugWikiPaper : JavaPlugin() {
             pagesDir = dataFolder.toPath().resolve(c.getString("pages-dir", "pages")!!),
             filesDir = dataFolder.toPath().resolve(c.getString("files-dir", "files")!!),
             maxFileMb = c.getInt("max-image-size-mb", 5),
+            // 空ならプラグインフォルダの image-inbox。絶対パスも書ける（D:/wiki-inbox など）
+            inboxDir = c.getString("image-inbox-dir").orEmpty().trim().ifEmpty { null }?.let { dataFolder.toPath().resolve(it) },
             mcEmoji = c.getBoolean("mc-emoji", true),
             // 空ならこのサーバーのバージョンの画像を使う
             minecraftVersion = c.getString("minecraft-version", "")!!.ifBlank { server.minecraftVersion },

@@ -366,8 +366,22 @@ a.ai-button::before { content: "🤖 "; }
 .ctx-menu button:hover:not(:disabled) { background: #f0f0f0; }
 .ctx-menu button:disabled { color: #aaa; cursor: default; }
 .ctx-menu hr { border: none; border-top: 1px solid #eee; margin: 4px 0; }
+.editor-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 1100; background: #333; color: #fff; padding: 8px 16px; border-radius: 6px; font-size: 14px; box-shadow: 0 4px 12px rgba(0,0,0,.25); max-width: 90vw; }
+.editor-toast.bad { background: #b3261e; }
+.editor-toolbar .paste-on { color: #2e7d32; }
 .ctx-menu .ctx-title { padding: 4px 16px; font-size: 12px; color: #888; }
 .ctx-menu .ctx-swatch { display: inline-block; width: 14px; height: 14px; border: 1px solid #ccc; border-radius: 3px; margin-right: 8px; vertical-align: -2px; }
+#part-picker { width: min(640px, 94vw); max-height: 84vh; border: 1px solid #ccc; border-radius: 6px; padding: 12px 16px; }
+#part-picker::backdrop { background: rgba(0,0,0,.4); }
+.part-search { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #ccc; border-radius: 4px; margin: 4px 0 8px; font-size: 14px; }
+.part-item { display: block; width: 100%; text-align: left; background: #fafafa; border: 1px solid #ddd; border-radius: 4px; padding: 6px 10px; margin: 4px 0; cursor: pointer; }
+.part-item:hover { border-color: var(--accent); background: #fff8ef; }
+.part-name { font-weight: 700; }
+.part-used { margin-left: 8px; font-size: 11px; color: #2459a6; border: 1px solid #b9cdec; border-radius: 8px; padding: 0 6px; }
+.part-summary { display: block; color: #666; font-size: 13px; margin-top: 2px; }
+.part-where { display: block; color: #888; font-size: 12px; margin-top: 2px; }
+.part-where.unused, .part-unused { color: #b3261e; }
+.parts-table tr.unused td { background: #fff4f4; }
 #image-picker { width: min(760px, 94vw); max-height: 84vh; border: 1px solid #ccc; border-radius: 6px; padding: 12px 16px; }
 #image-picker::backdrop { background: rgba(0,0,0,.4); }
 .picker-head { display: flex; justify-content: space-between; align-items: center; font-size: 16px; }

@@ -84,6 +84,22 @@ class PlugWikiVelocity @Inject constructor(
     }
 
     /** /vwiki image：URL から画像を取るので、別スレッドで実行する */
+    fun revertPlayer(player: String, hours: Long, by: String, apply: Boolean, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.RevertResult) -> Unit) {
+        proxy.scheduler.buildTask(this, Runnable {
+            val result = wiki.revertPlayer(player, hours, by, apply)
+            if (apply && result.ok) logger.info("{} が Wiki の {} の編集（{} 時間）をまとめて戻しました: {}", by, player, hours, result.message)
+            done(result)
+        }).schedule()
+    }
+
+    fun issueImageLink(by: String, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.ImageResult) -> Unit) {
+        proxy.scheduler.buildTask(this, Runnable {
+            val result = wiki.issueImageLink(by)
+            if (result.ok) logger.info("{} に Wiki の画像を貼る許可のリンクを出しました", by)
+            done(result)
+        }).schedule()
+    }
+
     fun addImage(name: String, url: String, by: String, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.ImageResult) -> Unit) {
         proxy.scheduler.buildTask(this, Runnable {
             val result = wiki.addImage(name, url, by)
@@ -124,6 +140,7 @@ class PlugWikiVelocity @Inject constructor(
             pagesDir = dataDir.resolve(str("pages-dir", "pages")),
             filesDir = dataDir.resolve(str("files-dir", "files")),
             maxFileMb = int("max-image-size-mb", 5),
+            inboxDir = str("image-inbox-dir", "").trim().ifEmpty { null }?.let { dataDir.resolve(it) },
             mcEmoji = bool("mc-emoji", true),
             // プロキシにはマイクラのバージョンがないので、空なら最新のリリース
             minecraftVersion = str("minecraft-version"),

@@ -184,6 +184,94 @@
     b.addEventListener("click", openPicker);
   });
 
+  // ---- 画像のコピー＆ペースト・ドラッグ（ゲーム内の /plugwiki image のリンクで許可した人だけ） ----
+  var canPasteImage = ta.getAttribute("data-paste") === "1";
+  var maxBytes = parseInt(ta.getAttribute("data-max-bytes"), 10) || 5 * 1024 * 1024;
+  var MAX_SIDE = 1920;          // これより大きい画像は縮める
+  var SHRINK_OVER = 1024 * 1024; // これより重い画像も縮める
+
+  function toast(msg, bad) {
+    var t = document.createElement("div");
+    t.className = "editor-toast" + (bad ? " bad" : "");
+    t.textContent = msg;
+    document.body.appendChild(t);
+    setTimeout(function () { t.remove(); }, bad ? 6000 : 2500);
+  }
+
+  function canvasBlob(canvas, type, q) {
+    return new Promise(function (ok) { canvas.toBlob(ok, type, q); });
+  }
+
+  // 大きい・重い画像を縮める（GIF は動きが止まるので縮めない）
+  function shrink(file) {
+    if (file.type === "image/gif" || !window.createImageBitmap) return Promise.resolve(file);
+    return createImageBitmap(file).then(function (bmp) {
+      var side = Math.max(bmp.width, bmp.height);
+      if (side <= MAX_SIDE && file.size <= SHRINK_OVER) return file;
+      var scale = Math.min(1, MAX_SIDE / side);
+      function attempt(s) {
+        var c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(bmp.width * s));
+        c.height = Math.max(1, Math.round(bmp.height * s));
+        c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+        return canvasBlob(c, "image/webp", 0.9).then(function (b) {
+          if (!b || b.type !== "image/webp") return canvasBlob(c, "image/png");
+          return b;
+        }).then(function (b) {
+          if (b && b.size > maxBytes && s > 0.1) return attempt(s * 0.75);
+          return b && b.size < file.size ? b : file;
+        });
+      }
+      return attempt(scale);
+    }).catch(function () { return file; });
+  }
+
+  function uploadImages(files) {
+    if (!canPasteImage) {
+      toast("画像を貼るには、マイクラで /plugwiki image を実行して、出てきたリンクを開いてください", true);
+      return;
+    }
+    var pos = ta.selectionEnd;
+    files.reduce(function (p, file) {
+      return p.then(function () {
+        toast("画像を送っています…");
+        return shrink(file).then(function (blob) {
+          if (blob.size > maxBytes) throw new Error("画像が大きすぎます（上限 " + Math.round(maxBytes / 1024 / 1024) + " MB）");
+          return fetch("/api/paste", { method: "POST", headers: { "Content-Type": blob.type || "image/png" }, body: blob });
+        }).then(function (r) {
+          if (!r.ok) return r.text().then(function (t) { throw new Error(t || ("送れませんでした（" + r.status + "）")); });
+          return r.json();
+        }).then(function (img) {
+          var before = ta.value.slice(0, pos);
+          var text = (before && !/\n$/.test(before) ? "\n" : "") + "![" + img.name + "](" + img.url + ")\n";
+          insertAt(pos, text);
+          pos += text.length;
+        });
+      });
+    }, Promise.resolve()).catch(function (e) { toast(e.message || "画像を送れませんでした", true); });
+  }
+
+  function imageFiles(list) {
+    return Array.prototype.filter.call(list || [], function (f) { return f.type && f.type.indexOf("image/") === 0; });
+  }
+
+  ta.addEventListener("paste", function (e) {
+    var files = imageFiles(e.clipboardData && e.clipboardData.files);
+    if (!files.length) return; // 文字の貼り付けはいつもどおり
+    e.preventDefault();
+    uploadImages(files);
+  });
+  ta.addEventListener("dragover", function (e) {
+    if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types, "Files") >= 0) e.preventDefault();
+  });
+  ta.addEventListener("drop", function (e) {
+    var files = imageFiles(e.dataTransfer && e.dataTransfer.files);
+    if (!files.length) return;
+    e.preventDefault();
+    ta.focus();
+    uploadImages(files);
+  });
+
   // ---- 見出しと表を入れる ----
   // カーソルのある行（選んでいれば、その中の空でない行すべて）を見出しにする。同じ大きさの見出しなら普通の行に戻す
   function heading(level) {
@@ -235,6 +323,140 @@
       var first = s + pre.length + 2;
       ta.setSelectionRange(first, first + 4);
     }
+  }
+
+  // ---- 目次・ページ一覧・折りたたみ・部品を入れる ----
+  // カーソルの行が空ならそこに、空でなければその行の下に、前後を空行で区切って入れる
+  function insertBlock(text, selFrom, selLen) {
+    var v = ta.value, s = ta.selectionStart;
+    var ls = v.lastIndexOf("\n", s - 1) + 1, le = v.indexOf("\n", s); if (le < 0) le = v.length;
+    var at, pre = "", post = "";
+    if (v.slice(ls, le).trim() === "") {
+      at = ls;
+      if (ls > 0 && v.slice(0, ls).slice(-2) !== "\n\n") pre = "\n";
+      replaceRange(ls, le, pre + text + (le < v.length && v[le + 1] !== "\n" ? "\n" : ""));
+    } else {
+      at = le;
+      pre = "\n\n";
+      post = le < v.length && v[le + 1] !== "\n" ? "\n" : "";
+      replaceRange(le, le, pre + text + post);
+    }
+    var start = at + pre.length + (selFrom || 0);
+    ta.setSelectionRange(start, start + (selLen || 0));
+  }
+
+  function region() {
+    var v = ta.value, s = ta.selectionStart, e = ta.selectionEnd;
+    var head = "#region(", title = "タイトル";
+    if (s === e) { insertBlock(head + title + ")\n\n#endregion", head.length, title.length); return; }
+    // 選んだ範囲を行ごと囲む
+    var ls = v.lastIndexOf("\n", s - 1) + 1;
+    var le = v.indexOf("\n", v[e - 1] === "\n" ? e - 1 : e); if (le < 0) le = v.length;
+    var body = v.slice(ls, le);
+    var text = head + title + ")\n" + body + "\n#endregion";
+    replaceRange(ls, le, text);
+    ta.setSelectionRange(ls + head.length, ls + head.length + title.length);
+  }
+
+  var pagePath = pv.getAttribute("data-path") || "";
+  var partDialog = null;
+
+  function openParts() {
+    var caretAt = ta.selectionStart;
+    if (!partDialog) {
+      partDialog = document.createElement("dialog");
+      partDialog.id = "part-picker";
+      partDialog.className = "picker-dialog";
+      partDialog.innerHTML = '<div class="picker-head"><strong>部品を入れる</strong><button type="button">閉じる</button></div>' +
+        '<p class="note">プラグインが用意した部品（表や GUI など。Web では編集できず、いつも最新）を、カーソルの場所に入れます。</p>' +
+        '<input type="search" class="part-search" placeholder="名前・概要・プラグインで探す"><div class="part-list"></div>';
+      document.body.appendChild(partDialog);
+      partDialog.querySelector(".picker-head button").addEventListener("click", function () { partDialog.close(); });
+      partDialog.addEventListener("click", function (e) { if (e.target === partDialog) partDialog.close(); });
+    }
+    var list = partDialog.querySelector(".part-list");
+    var search = partDialog.querySelector(".part-search");
+    list.textContent = "読み込み中…";
+    search.value = "";
+    partDialog.showModal();
+    search.focus();
+    fetch("/api/parts?path=" + encodeURIComponent(pagePath)).then(function (r) { return r.json(); }).then(function (parts) {
+      function draw() {
+        var q = search.value.trim().toLowerCase();
+        list.textContent = "";
+        var shown = parts.filter(function (p) {
+          return !q || (p.group + " " + p.name + " " + (p.summary || "")).toLowerCase().indexOf(q) >= 0;
+        });
+        if (!shown.length) {
+          var n = document.createElement("p");
+          n.className = "note";
+          n.textContent = parts.length ? "見つかりません。" : "部品はまだありません。プラグインが部品を送ると、ここに出ます。";
+          list.appendChild(n);
+          return;
+        }
+        var groups = {};
+        shown.forEach(function (p) { (groups[p.group] = groups[p.group] || []).push(p); });
+        Object.keys(groups).forEach(function (g) {
+          var d = document.createElement("details");
+          d.className = "picker-group";
+          d.open = true;
+          var s = document.createElement("summary");
+          s.textContent = g + "（" + groups[g].length + "）";
+          d.appendChild(s);
+          groups[g].forEach(function (p) {
+            var b = document.createElement("button");
+            b.type = "button";
+            b.className = "part-item";
+            var name = document.createElement("span");
+            name.className = "part-name";
+            name.textContent = p.name;
+            b.appendChild(name);
+            if (p.used) {
+              var u = document.createElement("span");
+              u.className = "part-used";
+              u.textContent = "このページで使用中";
+              b.appendChild(u);
+            }
+            var sm = document.createElement("span");
+            sm.className = "part-summary";
+            sm.textContent = p.summary || "（概要なし）";
+            b.appendChild(sm);
+            var where = document.createElement("span");
+            where.className = "part-where" + (p.usedIn && p.usedIn.length ? "" : " unused");
+            where.textContent = p.usedIn && p.usedIn.length
+              ? "使っているページ: " + p.usedIn.join("、")
+              : "⚠ どのページでも使われていません";
+            b.appendChild(where);
+            b.addEventListener("click", function () {
+              partDialog.close();
+              ta.focus();
+              ta.setSelectionRange(caretAt, caretAt);
+              insertBlock("#part(" + p.ref + ")");
+            });
+            d.appendChild(b);
+          });
+          list.appendChild(d);
+        });
+      }
+      search.oninput = draw;
+      draw();
+    }).catch(function () { list.textContent = "一覧を読めませんでした。"; });
+  }
+
+  function insertMenu() {
+    menu.textContent = "";
+    var h = document.createElement("div");
+    h.className = "ctx-title";
+    h.textContent = "入れる";
+    menu.appendChild(h);
+    item("📑 目次（#contents）", function () { insertBlock("#contents"); });
+    item("📄 ページ一覧（#ls）", function () { insertBlock("#ls"); });
+    if (pagePath && pagePath !== "index") {
+      item("📄 このページの下の一覧", function () { insertBlock("#ls(" + pagePath + ")"); });
+    }
+    item(ta.selectionStart !== ta.selectionEnd ? "▸ 選んだ範囲を折りたたむ" : "▸ 折りたたみ（#region）", region);
+    menu.appendChild(document.createElement("hr"));
+    item("🧩 部品…", openParts);
   }
 
   // ---- 色（&color(色){文字}、表のマスは BGCOLOR(色): / COLOR(色):） ----
@@ -372,6 +594,7 @@
     item("中見出し（###）", function () { heading(3); });
     item("小見出し（####）", function () { heading(4); });
     item(ta.value.slice(ta.selectionStart, ta.selectionEnd).indexOf("\t") >= 0 ? "▦ 選んだ範囲を表にする" : "▦ 表", table);
+    subItem("＋ 入れる ▸", insertMenu);
     menu.appendChild(document.createElement("hr"));
     subItem("🎨 文字の色 ▸", function () { palette("文字の色", TEXT_COLORS, textColor, false); });
     if (tableRow()) {

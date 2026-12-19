@@ -84,6 +84,43 @@ class PartsTest {
     }
 
     @Test
+    fun summaryIsReadAndHidden() {
+        val text = "---\nsummary: カーディーラーの品揃え\n---\n| a |\n|--|\n| 1 |"
+        assertEquals("カーディーラーの品揃え", Parts.summary(text))
+        assertEquals("短い説明", Parts.summary("---\r\n概要：短い説明\r\n---\r\n本文"))
+        assertEquals(null, Parts.summary("| a |"))
+        assertEquals("KeizaiPlugin/在庫", Parts.refOf("KeizaiPlugin/_parts/在庫"))
+        assertEquals("在庫", Parts.refOf("_parts/在庫"))
+        val w = wiki()
+        w.putPage("S/_parts/表", text)
+        w.write("S", "# S\n#part(表)", Source.HUMAN, "Steve")
+        val html = w.renderPage("S")!!.html
+        assertFalse(html.contains("summary"))
+        assertFalse(html.contains("---"))
+        assertContains(html, "<table>")
+    }
+
+    @Test
+    fun partsListGroupedByPlugin() = testApplication {
+        val w = wiki()
+        w.putPage("KeizaiPlugin/_parts/カーディーラー", "---\nsummary: 車の品揃え\n---\n表")
+        w.putPage("KeizaiPlugin/_parts/バイク屋", "表")
+        w.putPage("SmartChat/_parts/設定画面", "---\nsummary: /sc の画面\n---\nGUI")
+        w.write("KeizaiPlugin", "# K\n#part(KeizaiPlugin/カーディーラー)", Source.HUMAN, "Steve")
+        val parts = w.listParts("KeizaiPlugin")
+        assertEquals(listOf("KeizaiPlugin", "KeizaiPlugin", "SmartChat"), parts.map { it.group })
+        val car = parts.first { it.name == "カーディーラー" }
+        assertEquals("KeizaiPlugin/カーディーラー", car.ref)
+        assertEquals("車の品揃え", car.summary)
+        assertTrue(car.used)
+        assertFalse(parts.first { it.name == "バイク屋" }.used)
+        application { wikiModule(w) }
+        val json = client.get("/api/parts?path=KeizaiPlugin").bodyAsText()
+        assertContains(json, "\"ref\":\"SmartChat/設定画面\"")
+        assertContains(json, "\"summary\":\"/sc の画面\"")
+    }
+
+    @Test
     fun unusedParts() {
         val w = wiki()
         w.putPage("S/_parts/使う", "x")
@@ -101,7 +138,8 @@ class PartsTest {
         application { wikiModule(w) }
         assertContains(client.get("/pages/S").bodyAsText(), "wiki-part")
         val list = client.get("/list").bodyAsText()
-        assertContains(list, "どのページでも使っていない部品")
+        assertContains(list, "どのページでも使われていない部品が 1 個あります")
+        assertContains(list, "⚠ どのページでも使われていません")
         assertContains(list, "#part(S/余り)")
         assertFalse(list.contains(">S/_parts/表<"))
         // 編集画面のプレビューは、ページの場所から部品を探す

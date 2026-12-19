@@ -88,6 +88,23 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         is RelayWiki -> w.applyDraft(code, by)
         else -> PlugWikiCore.ApplyResult(false, "下書きを反映できません")
     }
+    /** `/plugwiki revert <プレイヤー> [時間]`：荒らしの編集をまとめて戻す（中継モードは通信するので、メインスレッドで呼ばない） */
+    fun revertPlayer(player: String, hours: Long, by: String, apply: Boolean): PlugWikiCore.RevertResult = when (val w = current) {
+        is PlugWikiCore -> w.revertPlayer(player, java.time.Instant.now().minus(java.time.Duration.ofHours(hours)), by, apply)
+        is RelayWiki -> w.revertPlayer(player, hours, by, apply)
+        else -> PlugWikiCore.RevertResult(false, "戻せません")
+    }
+
+    /** ゲーム内に出す文 */
+    fun revertLines(r: PlugWikiCore.RevertResult): List<String> = RevertJson.lines(r)
+
+    /** `/plugwiki image`：編集画面に画像を貼る許可のリンクを作る（中継モードは通信するので、メインスレッドで呼ばない） */
+    fun issueImageLink(by: String): PlugWikiCore.ImageResult = when (val w = current) {
+        is PlugWikiCore -> w.issueImageLink(by)
+        is RelayWiki -> w.issueImageLink(by)
+        else -> PlugWikiCore.ImageResult(false, "画像を貼る許可を出せません")
+    }
+
     /** `/plugwiki image <名前> <URL>`：画像を一時置き場に入れる（通信するので、メインスレッドで呼ばない） */
     fun addImage(name: String, url: String, by: String): PlugWikiCore.ImageResult = when (val w = current) {
         is PlugWikiCore -> w.addImage(name, url, by)
