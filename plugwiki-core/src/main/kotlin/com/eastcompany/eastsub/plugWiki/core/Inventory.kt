@@ -197,7 +197,10 @@ internal class InventoryBlock(
     val id: String,
     /** 同じページの GUI のタイトル → id（開く画面のリンク先） */
     val titles: Map<String, String> = emptyMap(),
-) : CustomBlock()
+) : CustomBlock() {
+    /** 同じページの見出しの文字（絵文字を除く）→ id（`-> #見出し` のリンク先）。描く前に MarkdownRenderer が入れる */
+    var headings: Map<String, String> = emptyMap()
+}
 
 /** GUI から離れた場所（部品の枠の外）にある、その GUI の番号の説明（中に番号付きリストが 1 つ） */
 internal class InventoryDesc(val block: InventoryBlock) : CustomBlock()
@@ -292,7 +295,10 @@ internal class InventoryRenderer(
         val name = s.label ?: s.item
         val n = s.number?.let { """ data-n="$it"""" }.orEmpty()
         // 開く画面: 同じページの GUI ならそこへ、無ければそのページへ
-        val href = s.goto?.let { g -> block.titles[g]?.let { "#$it" } ?: PagePaths.normalize(g)?.let(PagePaths::urlPath) }
+        val href = s.goto?.let { g ->
+            if (g.startsWith("#")) block.headings[g.removePrefix("#").trim()]?.let { "#$it" } // 同じページの見出し
+            else block.titles[g]?.let { "#$it" } ?: PagePaths.normalize(g)?.let(PagePaths::urlPath)
+        }
         val go = if (href != null) """ data-go="${esc(href)}" data-go-name="${esc(s.goto)}"""" else ""
         out.raw("""<div class="$cls${if (href != null) " go" else ""}"$n data-name="${esc(name)}"$go>""")
         if (emojiExists(s.item)) {

@@ -198,4 +198,24 @@ class InventoryTest {
         // 無ければ同じ名前のページへ
         assertContains(out, """data-go="/pages/%E3%83%AB%E3%83%BC%E3%83%AB"""")
     }
+
+    @Test
+    fun gotoHeadingOnSamePage() {
+        val out = html(
+            """
+            ```inventory チェスト 1段 「アプリ」
+            diamond「ダイヤ」 -> #ダイヤの話 | emerald -> #無い見出し
+            ```
+
+            ## :diamond: ダイヤの話
+
+            本文
+            """.trimIndent(),
+        )
+        // 見出しの絵文字を除いた文字で探す
+        assertContains(out, """data-go="#h1" data-go-name="#ダイヤの話"""")
+        assertContains(out, """<h2 id="h1">""")
+        // 無い見出しは飛ばない（矢印も出さない）
+        assertFalse(out.contains("無い見出し\""))
+    }
 }
