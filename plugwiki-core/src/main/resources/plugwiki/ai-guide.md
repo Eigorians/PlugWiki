@@ -364,12 +364,12 @@ summary: /sc で開く設定画面の GUI
 - アイテムの表示名などに付いたマイクラの書式記号（`§b`、`§l` など）は、そのまま書いてよい（Wiki が色・太字にして見せる。インベントリの絵の「表示名」と、ページのタイトルでは記号を取り除く）。Adventure の `Component` は `LegacyComponentSerializer.legacySection().serialize(c)` で `§` の付いた文字にできる。色が要らなければ `PlainTextComponentSerializer.plainText().serialize(c)`
 - Minecraft のアイテム・ブロックは `:名前:` で絵文字（ゲームの画像）として表示できる
   - 名前は Material の ID の小文字（`DIAMOND_SWORD` → `:diamond_sword:`、Java では `material.getKey().getKey()`、Kotlin では `material.key.key`）
-  - アイテムやブロックの名前の前に付ける（例: `| :diamond_sword: ダイヤの剣 | 100 |`、`:diamond: ×3`）。見出しには付けない
+  - アイテムやブロックの名前の前に付ける（例: `| :diamond_sword: ダイヤの剣 | 100 |`、`:diamond: ×3`）。見出しにも付けられる（`## :diamond: ダイヤ`。目次 `#contents` にも絵のまま出るので、アプリやアイテムごとの見出しに付けると目次から探しやすい）
   - 使える名前は `GET {{WIKI_URL}}/api/emoji` の `names` で確かめられる。一覧にない名前は文字のまま表示される
   - 盾・看板・頭など、ゲームが特別な方法で描くものは絵文字にならない（チェストと旗は使える。旗は無地の色だけ）
   - リソースパックの独自アイテム（`item_model` が `casino:chips/red` など）は `:名前空間.ID:`（`/` は `.` にする → `:casino.chips.red:`）。Kotlin では `meta.itemModel?.let { "${it.namespace}.${it.key.replace('/', '.')}" }`。使える名前は `/api/emoji` の `packNames`。無ければ普通の名前を使う
 - 行の先頭が `//` の行 → コメント。ページには出ず、編集画面でだけ見える（人の編集者へのメモに使う。編集する人には見えるので、秘密のことは書かない。コードブロックの中の `//` はそのまま出る）
-- `#contents` だけの行 → そこに見出しの目次が入る
+- `#contents` だけの行 → そこに見出しの目次が入る（見出しの絵文字は目次にも絵で出る。太字や色は外れて文字になる）
 - `#ls(階層)` だけの行 → その階層の下のページの一覧が入る
 - `#region` または `#region(タイトル)` から `#endregion` まで → 折りたたみ（それぞれ単独の行に書く）
 - インベントリの画面（プラグインのメニュー・ショップ・レシピ）は、画像ではなく ```` ```inventory ```` のブロックで、ゲームと同じ見た目に描ける。ゲーム内の GUI を説明するときはこれを使う
