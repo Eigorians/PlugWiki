@@ -102,7 +102,7 @@ class PageMetaStore(pagesRoot: Path) {
     }
 
     companion object {
-        const val MAX_HISTORY = 30
+        const val MAX_HISTORY = 100
 
         /** 改行コードや末尾の空白の違いは同じ中身とみなす */
         fun normalize(text: String): String = text.removePrefix("\uFEFF").replace("\r\n", "\n").trimEnd()

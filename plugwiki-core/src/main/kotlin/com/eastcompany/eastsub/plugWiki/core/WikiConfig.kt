@@ -16,6 +16,8 @@ data class WikiConfig(
     val inboxDir: Path? = null,
     /** 画像 1 枚の上限（MB） */
     val maxFileMb: Int = 5,
+    /** ゲーム内の `/plugwiki edit` のリンクで付ける、Web で編集できる許可の日数 */
+    val editSessionDays: Int = 7,
     val apiKey: String,
     val host: String = "0.0.0.0",
     val port: Int = 8080,

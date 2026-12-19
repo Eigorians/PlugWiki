@@ -24,9 +24,6 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     /** ページの前の版（編集記録から見る・戻す） */
     private var revisions = RevisionStore(config.pagesDir)
 
-    /** Web で書いた下書き（ゲーム内のコマンドで反映する） */
-    internal val drafts = DraftStore()
-
     /** ページの中身と編集記録を一緒に書き換えるための鍵 */
     private val writeLock = Any()
 
@@ -190,8 +187,11 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
 
     internal fun inbox(): ImageInbox = inbox
 
-    /** Web の編集画面で画像を貼ってよい人（ゲーム内の `/plugwiki image` で出すリンクで許可する） */
-    internal val imageAccess = ImageAccess()
+    /** Web で編集してよい人（ゲーム内の `/plugwiki edit` で出すリンクで許可する。許可は再起動しても続く） */
+    internal val editAccess = EditAccess(
+        java.time.Duration.ofDays(config.editSessionDays.coerceIn(1, 365).toLong()),
+        config.pagesDir.toAbsolutePath().normalize().resolve(".plugwiki").resolve("sessions.json"),
+    )
 
     // ---- 画像の一時置き場 ----
 
@@ -218,41 +218,39 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     }
 
     /**
-     * ゲーム内の `/plugwiki image`（引数なし）。開くとそのブラウザーで画像を貼れるようになるリンクを作る。
+     * ゲーム内の `/plugwiki edit`（`/plugwiki image` も同じ）。開くとそのブラウザーで Web から編集できるようになるリンクを作る。
      * リンクは 1 回だけ使え、すぐ切れる
      */
-    fun issueImageLink(by: String): ImageResult = try {
-        val token = imageAccess.issue(by)
+    fun issueEditLink(by: String): ImageResult = try {
+        val token = editAccess.issue(by)
         ImageResult(
             true,
-            "このリンクを開くと、そのブラウザーで ${imageAccess.sessionHours} 時間、編集画面に画像をコピー＆ペーストできます" +
-                "（リンクは ${imageAccess.tokenMinutes} 分以内に 1 回だけ使えます。人に渡さないでください）",
-            config.baseUrl + ImageAccess.TOKEN_PREFIX + token,
+            "このリンクを開くと、そのブラウザーで ${editAccess.sessionLabel}、Wiki を編集できます（保存するとすぐ反映され、$by の名前が残ります。画像も貼れます）" +
+                "。リンクは ${editAccess.tokenMinutes} 分以内に 1 回だけ使えます。人に渡さないでください",
+            config.baseUrl + EditAccess.TOKEN_PREFIX + token,
         )
     } catch (e: IllegalStateException) {
         ImageResult(false, e.message ?: "リンクを作れませんでした")
     }
 
+    /** 管理者の `/plugwiki logout <プレイヤー>`。その人の Web で編集する許可を全部やめる */
+    fun logoutPlayer(player: String): ImageResult {
+        val n = editAccess.revokePlayer(player)
+        return ImageResult(true, if (n == 0) "$player の許可はありませんでした" else "$player の許可を $n 件やめました（どのブラウザーからも編集できなくなりました）")
+    }
+
     /**
-     * 編集画面に貼った画像を一時置き場に入れる。下書きを保存しなければ [PASTE_LIFE] で消える
-     * （保存すると、その下書きが消えるまで延びる）。
+     * 編集画面に貼った画像を一時置き場に入れる。保存しなければ [PASTE_LIFE] で消える。
      * @throws IllegalArgumentException 画像でない・大きすぎる・多すぎる（メッセージは利用者向け）
      */
     internal fun pasteImage(data: ByteArray, player: String, now: Instant = Instant.now()): ImageInbox.Entry {
-        imageAccess.countPaste(player, now)
+        editAccess.countPaste(player, now)
         val id = java.util.UUID.randomUUID().toString().replace("-", "").take(8)
         return inbox.add(data, player, "画像-$id", ImageInbox.PASTED, now, PASTE_LIFE)
     }
 
-    private val PASTE_LIFE: java.time.Duration = java.time.Duration.ofMinutes(30)
-
-    /** 下書きで使っている一時画像を、その下書きが消えるまで残す */
-    internal fun keepInboxImages(text: String, until: Instant) {
-        val keys = ImageInbox.REFERENCE.findAll(text)
-            .map { m -> runCatching { java.net.URLDecoder.decode(m.groupValues[1].replace("+", "%2B"), Charsets.UTF_8) }.getOrDefault(m.groupValues[1]) }
-            .toSet()
-        if (keys.isNotEmpty()) inbox.extend(keys, until)
-    }
+    /** 貼った画像を保存せずに置いておける時間（書くのに時間がかかっても消えないよう、長めにする） */
+    private val PASTE_LIFE: java.time.Duration = java.time.Duration.ofDays(1)
 
     /** 本文で使っている一時画像のうち、置き場に無いもの（無ければ null） */
     internal fun missingInboxImage(text: String): String? = ImageInbox.REFERENCE.findAll(text)
@@ -270,7 +268,7 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
             if (encoded in replacements) continue
             val key = runCatching { java.net.URLDecoder.decode(encoded.replace("+", "%2B"), Charsets.UTF_8) }.getOrDefault(encoded)
             val entry = inbox.get(key)
-                ?: return Result.failure(IllegalStateException("下書きで使っている一時画像「$key」が消えています（期限切れ）。画像を貼り直して、下書きを保存し直してください"))
+                ?: return Result.failure(IllegalStateException("本文で使っている一時画像「$key」が消えています（期限切れ）。画像を貼り直してから保存してください"))
             val data = inbox.read(entry) ?: return Result.failure(IllegalStateException("一時画像「$key」を読めません"))
             // 同じ名前の別の画像がページにあれば、番号を付けて分ける
             var target = "$path/${entry.name}.${entry.ext}"
@@ -427,9 +425,28 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         else -> null
     }
 
-    // ---- 下書き ----
+    // ---- Web からの保存 ----
 
-    data class ApplyResult(val ok: Boolean, val message: String, val path: String? = null, val url: String? = null)
+    data class SaveResult(val ok: Boolean, val message: String)
+
+    /**
+     * Web の編集画面の保存。許可のある [by] の名前で、そのままページに反映する。
+     * @param baseHash 書き始めたときのページの中身（null は新しいページ）。保存するまでに別の人が変えていたら反映しない
+     */
+    internal fun saveEdit(path: String, text: String, baseHash: String?, by: String): SaveResult {
+        notEditableReason(path)?.let { return SaveResult(false, it) }
+        synchronized(writeLock) {
+            val currentHash = store.read(path)?.let(PageMetaStore::hash)
+            if (currentHash != baseHash) {
+                return SaveResult(false, "書いている間に、ほかの人が「$path」を変更しました。下の本文をコピーしてから編集画面を開き直し、今の内容に書き足してください")
+            }
+            val saved = promoteInboxImages(path, text).getOrElse {
+                return SaveResult(false, it.message ?: "画像を保存できませんでした")
+            }
+            write(path, saved, Source.HUMAN, by)
+        }
+        return SaveResult(true, "「$path」を保存しました")
+    }
 
     // ---- 荒らしの編集をまとめて戻す ----
 
@@ -498,23 +515,6 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         return RevertResult(true, "$name の編集を $done ページ戻しました", items)
     }
 
-    /** Web で書いた下書きを、ゲーム内でコマンドを実行した人の名前で反映する */
-    fun applyDraft(code: String, by: String): ApplyResult {
-        val draft = drafts.take(code)
-            ?: return ApplyResult(false, "下書き「${DraftStore.normalizeCode(code)}」が見つかりません（期限切れか、番号の間違い、使用済み）")
-        notEditableReason(draft.path)?.let { return ApplyResult(false, it) }
-        synchronized(writeLock) {
-            val currentHash = store.read(draft.path)?.let(PageMetaStore::hash)
-            if (currentHash != draft.baseHash) {
-                return ApplyResult(false, "書いている間に「${draft.path}」が変更されました。編集画面を開き直して、もう一度書いてください", draft.path)
-            }
-            val text = promoteInboxImages(draft.path, draft.text).getOrElse {
-                return ApplyResult(false, it.message ?: "画像を保存できませんでした", draft.path)
-            }
-            write(draft.path, text, Source.HUMAN, by)
-        }
-        return ApplyResult(true, "「${draft.path}」に反映しました", draft.path, pageUrl(draft.path))
-    }
 
     // ---- 表示用 ----
 
@@ -615,7 +615,7 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
 
     internal fun pageExists(path: String): Boolean = store.find(path) != null
 
-    /** 下書きのプレビュー用。[path] があれば、その場所から見た `#part` の部品も入れる */
+    /** 編集画面のプレビュー用。[path] があれば、その場所から見た `#part` の部品も入れる */
     internal fun renderText(text: String, path: String? = null): MarkdownRenderer.Rendered =
         renderer.render(Parts.expand(text, path) { store.read(it) }, takeTitle = true)
 

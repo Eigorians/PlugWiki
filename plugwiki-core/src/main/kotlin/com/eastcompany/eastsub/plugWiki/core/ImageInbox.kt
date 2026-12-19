@@ -102,13 +102,6 @@ class ImageInbox(
         }
     }
 
-    /** 下書きで使っている画像は、下書きが消えるまで残す（短くはしない） */
-    fun extend(keys: Collection<String>, until: Instant) = synchronized(lock) {
-        var changed = false
-        entries.replaceAll { e -> if (e.key in keys && e.until < until) e.copy(until = until).also { changed = true } else e }
-        if (changed) save()
-    }
-
     /** 本保存した画像を置き場から消す */
     fun delete(e: Entry) = synchronized(lock) {
         remove(e)

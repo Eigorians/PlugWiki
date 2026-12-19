@@ -30,11 +30,10 @@ class EditTest {
         log,
     )
 
-    /** 下書きを作ってゲーム内で反映した、のと同じことをする */
-    private fun humanEdit(w: PlugWikiCore, path: String, text: String, by: String = "Steve"): PlugWikiCore.ApplyResult {
+    /** 許可のあるブラウザーから保存した、のと同じことをする */
+    private fun humanEdit(w: PlugWikiCore, path: String, text: String, by: String = "Steve"): PlugWikiCore.SaveResult {
         val base = w.getPage(path)?.let(PageMetaStore::hash)
-        val draft = w.drafts.create(path, text, base, "client")
-        return w.applyDraft(draft.code, by)
+        return w.saveEdit(path, text, base, by)
     }
 
     @Test
@@ -121,37 +120,32 @@ class EditTest {
         assertNotNull(w.notEditableReason("P/ショップ"))
         assertNotNull(w.notEditableReason("_menu"))
         assertNull(w.notEditableReason("自由なページ"))
-        val draft = w.drafts.create("自由なページ", "# x", null, "c")
-        // LIVE になったページへの下書きは反映しない
-        val d2 = w.drafts.create("P/ショップ", "# 荒らし", w.getPage("P/ショップ")!!.let(PageMetaStore::hash), "c")
-        assertFalse(w.applyDraft(d2.code, "Alex").ok)
+        // LIVE のページへの保存は反映しない
+        assertFalse(w.saveEdit("P/ショップ", "# 荒らし", w.getPage("P/ショップ")!!.let(PageMetaStore::hash), "Alex").ok)
         assertEquals("# ショップ\nA", w.getPage("P/ショップ"))
-        assertTrue(w.applyDraft(draft.code.lowercase(), "Alex").ok) // 小文字で打っても通る
-        // 同じ番号は 2 回使えない
-        assertFalse(w.applyDraft(draft.code, "Alex").ok)
+        assertTrue(w.saveEdit("自由なページ", "# x", null, "Alex").ok)
     }
 
-    /** 同じ番号を同時に打っても、反映は 1 回だけ */
+    /** 同じ版から同時に保存しても、反映されるのは 1 つだけ（ほかは「ほかの人が変更しました」） */
     @Test
-    fun draftAppliesOnlyOnce() {
+    fun concurrentSavesOnlyOneWins() {
         val w = wiki()
         repeat(20) { i ->
-            val draft = w.drafts.create("同時$i", "# x", null, "c$i")
-            val results = (1..8).map { java.util.concurrent.CompletableFuture.supplyAsync { w.applyDraft(draft.code, "P$it") } }.map { it.join() }
+            val results = (1..8).map { n -> java.util.concurrent.CompletableFuture.supplyAsync { w.saveEdit("同時$i", "# x$n", null, "P$n") } }.map { it.join() }
             assertEquals(1, results.count { it.ok })
             assertEquals(1, w.meta("同時$i")!!.history.size)
         }
     }
 
     @Test
-    fun draftConflictsWhenPageChanged() {
+    fun saveConflictsWhenPageChanged() {
         val w = wiki()
         w.publishPage("P/a", "# a\n1")
-        val draft = w.drafts.create("P/a", "# a\n人", PageMetaStore.hash("# a\n1"), "c")
+        val base = PageMetaStore.hash("# a\n1")
         w.publishPage("P/a", "# a\n2") // 書いている間にプラグインが更新
-        val r = w.applyDraft(draft.code, "Steve")
+        val r = w.saveEdit("P/a", "# a\n人", base, "Steve")
         assertFalse(r.ok)
-        assertContains(r.message, "変更されました")
+        assertContains(r.message, "ほかの人が")
         assertEquals("# a\n2", w.getPage("P/a"))
     }
 
@@ -164,21 +158,6 @@ class EditTest {
         assertEquals(PlugWikiCore.WriteResult.KEPT_HUMAN_EDIT, w.write("P/f", "# f\n2", Source.RESOURCE, null))
         assertEquals("ファイル", w.meta("P/f")!!.humanEdit!!.by)
         assertEquals("# f\n管理者が手で直した", w.getPage("P/f"))
-    }
-
-    @Test
-    fun draftLimits() {
-        val store = DraftStore(maxPerClient = 2)
-        store.create("a", "x", null, "ip1")
-        store.create("a", "y", null, "ip1") // 同じページの書き直しは前の下書きと入れ替え
-        store.create("b", "x", null, "ip1")
-        val e = runCatching { store.create("c", "x", null, "ip1") }.exceptionOrNull()
-        assertTrue(e is IllegalStateException)
-        store.create("c", "x", null, "ip2")
-        // 期限切れは消える
-        val old = DraftStore(ttl = java.time.Duration.ofMinutes(1))
-        val d = old.create("a", "x", null, "c", java.time.Instant.now().minusSeconds(120))
-        assertNull(old.get(d.code))
     }
 
     @Test
@@ -213,24 +192,16 @@ class EditTest {
         assertContains(client.get("/").bodyAsText(), "href=\"/edit/index\"")
         assertEquals(HttpStatusCode.OK, client.get("/edit/index").status)
 
-        // 編集画面 → 下書き → 番号
+        // 編集画面 → 許可のあるブラウザーで保存 → すぐ反映
         val editor = client.get("/edit/P/%E8%AA%AC%E6%98%8E").bodyAsText()
-        assertContains(editor, "下書きを保存")
+        assertContains(editor, ">保存<")
         val base = Regex("""name="base" value="([0-9a-f]+)"""").find(editor)!!.groupValues[1]
         val saved = client.submitForm("/edit/P/%E8%AA%AC%E6%98%8E", parameters {
             append("base", base); append("text", "# 説明\r\n人が書いた <script>alert(1)</script>")
-        }).bodyAsText()
-        val code = Regex("""/plugwiki apply ([A-Z0-9]{6})""").find(saved)!!.groupValues[1]
-        assertFalse(saved.contains("<script>alert(1)"), "プレビューで HTML を出さない")
-        assertEquals("# 説明\n本文", w.getPage("P/説明"), "保存しただけでは変わらない")
-
-        // ゲーム内のコマンド（中継から）の代わりに API で反映
-        assertEquals(HttpStatusCode.Unauthorized, client.post("/api/drafts/$code/apply") { setBody("""{"by":"x"}""") }.status)
-        val applied = client.post("/api/drafts/$code/apply") {
-            header("Authorization", "Bearer key"); setBody("""{"by":"Steve"}""")
-        }.bodyAsText()
-        assertContains(applied, "\"ok\":true")
+        }) { header("Cookie", w.sessionCookie("Steve")) }.bodyAsText()
+        assertFalse(saved.contains("<script>alert(1)"), "ページで HTML を出さない")
         assertContains(w.getPage("P/説明")!!, "人が書いた")
+        assertEquals(HttpStatusCode.NotFound, client.post("/api/drafts/ABCDEF/apply") { header("Authorization", "Bearer key"); setBody("""{"by":"x"}""") }.status)
 
         // AI 用の API
         val edits = client.get("/api/human-edits?root=P").bodyAsText()
@@ -253,7 +224,7 @@ class EditTest {
     }
 
     @Test
-    fun relayPublishAndApply() {
+    fun relayPublishAndEditLink() {
         val port = ServerSocket(0).use { it.localPort }
         val main = wiki(port).also { it.start() }
         val node = PlugWikiNode(
@@ -267,11 +238,15 @@ class EditTest {
             repeat(100) { if (main.getPage("R/説明") != null) return@repeat; Thread.sleep(50) }
             assertEquals(Source.RESOURCE, main.meta("R/説明")!!.kind)
 
-            val draft = main.drafts.create("R/説明", "# 説明\n人", PageMetaStore.hash("# 説明\n1"), "c")
-            val r = node.applyDraft(draft.code, "Alex")
-            assertTrue(r.ok, r.message)
-            assertEquals("Alex", main.meta("R/説明")!!.humanEdit!!.by)
-            assertFalse(node.applyDraft("ZZZZZZ", "Alex").ok)
+            // 中継のサーバーの /plugwiki edit は、メインの Wiki のリンクを出す
+            val link = node.issueEditLink("Alex")
+            assertTrue(link.ok, link.message)
+            val token = link.url!!.substringAfter(EditAccess.TOKEN_PREFIX)
+            val sid = main.editAccess.redeem(token)!!.first
+            assertEquals("Alex", main.editAccess.session(sid)!!.player)
+            // 中継のサーバーの /plugwiki logout も、メインの Wiki の許可をやめる
+            assertTrue(node.logoutPlayer("Alex").ok)
+            assertNull(main.editAccess.session(sid))
         } finally {
             node.stop(); main.stop()
         }

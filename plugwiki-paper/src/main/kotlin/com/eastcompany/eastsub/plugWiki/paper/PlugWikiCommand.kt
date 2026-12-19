@@ -11,9 +11,10 @@ import net.kyori.adventure.text.format.TextDecoration
  * /plugwiki          … Wiki の URL を表示（誰でも）
  * /plugwiki status   … 起動状態とページ数（plugwiki.admin）
  * /plugwiki reload   … config.yml を読み直して再起動（plugwiki.admin）
- * /plugwiki apply <番号> … Web で書いた下書きを、自分の名前でページに反映（plugwiki.edit）
+ * /plugwiki edit    … Web で編集できるようにするリンクを出す。開いたブラウザーで、保存がそのまま自分の名前で反映される（plugwiki.edit）
  * /plugwiki revert <プレイヤー> [時間] [confirm] … その人が Web で書いた編集をまとめて戻す（plugwiki.admin。confirm なしは確認だけ）
- * /plugwiki image   … 編集画面に画像をコピー＆ペーストできるようにするリンクを出す（plugwiki.edit）
+ * /plugwiki logout <プレイヤー> … その人の Web で編集する許可を全部やめる（plugwiki.admin）
+ * /plugwiki image   … /plugwiki edit と同じ
  * /plugwiki image <名前> <URL> … URL の画像を一時置き場に入れる。編集画面の「画像を貼る」で選べる（plugwiki.edit）
  */
 class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
@@ -49,17 +50,22 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
                 }
             }
 
-            "apply" -> {
+            "edit" -> {
                 if (!sender.hasPermission(EDIT)) return noPermission(source)
-                val code = args.getOrNull(1) ?: return sender.sendMessage(
-                    Component.text("使い方: /plugwiki apply <番号>（Wiki の編集画面で下書きを保存すると番号が出ます）", NamedTextColor.RED),
+                issueEditLink(sender)
+            }
+
+            "apply" -> sender.sendMessage(
+                Component.text("下書きの反映（apply）は要らなくなりました。/wiki edit のリンクを開くと、Web で保存した内容がそのまま反映されます", NamedTextColor.YELLOW),
+            )
+
+            "logout" -> {
+                if (!sender.hasPermission(ADMIN)) return noPermission(source)
+                val player = args.getOrNull(1) ?: return sender.sendMessage(
+                    Component.text("使い方: /plugwiki logout <プレイヤー>（その人の Web で編集する許可を全部やめる）", NamedTextColor.RED),
                 )
-                plugin.applyDraft(code, sender.name) { r ->
-                    var msg = Component.text(r.message, if (r.ok) NamedTextColor.GREEN else NamedTextColor.RED)
-                    r.url?.let { url ->
-                        msg = msg.append(Component.text(" [開く]", NamedTextColor.AQUA).clickEvent(ClickEvent.openUrl(url)))
-                    }
-                    sender.sendMessage(msg)
+                plugin.logoutPlayer(player, sender.name) { r ->
+                    sender.sendMessage(Component.text(r.message, if (r.ok) NamedTextColor.GREEN else NamedTextColor.RED))
                 }
             }
 
@@ -87,24 +93,11 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
 
             "image" -> {
                 if (!sender.hasPermission(EDIT)) return noPermission(source)
-                if (args.size == 1) {
-                    if (sender !is org.bukkit.entity.Player) return sender.sendMessage(Component.text("ゲーム内のプレイヤーだけが使えます", NamedTextColor.RED))
-                    plugin.issueImageLink(sender.name) { r ->
-                        var msg = Component.text(r.message, if (r.ok) NamedTextColor.GREEN else NamedTextColor.RED)
-                        r.url?.let { u ->
-                            msg = msg.append(
-                                Component.text(" [ここを開く]", NamedTextColor.AQUA).decorate(TextDecoration.UNDERLINED)
-                                    .clickEvent(ClickEvent.openUrl(u)),
-                            )
-                        }
-                        sender.sendMessage(msg)
-                    }
-                    return
-                }
+                if (args.size == 1) return issueEditLink(sender)
                 val name = args.getOrNull(1)
                 val url = args.getOrNull(2)
                 if (name == null || url == null || args.size > 3) return sender.sendMessage(
-                    Component.text("使い方: /plugwiki image（編集画面に画像を貼れるようにする）か /plugwiki image <名前> <URL>（URL は imgur などの画像の直リンク）", NamedTextColor.RED),
+                    Component.text("使い方: /plugwiki image <名前> <URL>（URL は imgur などの画像の直リンク）。編集画面へのコピー＆ペーストは /wiki edit のリンクを開くとできます", NamedTextColor.RED),
                 )
                 sender.sendMessage(Component.text("画像を取得しています…", NamedTextColor.GRAY))
                 plugin.addImage(name, url, sender.name) { r ->
@@ -116,7 +109,22 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
                 }
             }
 
-            else -> sender.sendMessage(Component.text("使い方: /plugwiki [status|reload|apply <番号>|image|revert <プレイヤー>]", NamedTextColor.RED))
+            else -> sender.sendMessage(Component.text("使い方: /plugwiki [edit|image <名前> <URL>|status|reload|revert <プレイヤー>|logout <プレイヤー>]", NamedTextColor.RED))
+        }
+    }
+
+    /** Web で編集する許可のリンクを、クリックできる形でチャットに出す */
+    private fun issueEditLink(sender: org.bukkit.command.CommandSender) {
+        if (sender !is org.bukkit.entity.Player) return sender.sendMessage(Component.text("ゲーム内のプレイヤーだけが使えます", NamedTextColor.RED))
+        plugin.issueEditLink(sender.name) { r ->
+            var msg = Component.text(r.message, if (r.ok) NamedTextColor.GREEN else NamedTextColor.RED)
+            r.url?.let { u ->
+                msg = msg.append(
+                    Component.text(" [ここを開く]", NamedTextColor.AQUA).decorate(TextDecoration.UNDERLINED)
+                        .clickEvent(ClickEvent.openUrl(u)),
+                )
+            }
+            sender.sendMessage(msg)
         }
     }
 
@@ -124,8 +132,8 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
         if (args.size > 1) return emptyList()
         val prefix = args.firstOrNull().orEmpty().lowercase()
         val subs = buildList {
-            if (source.sender.hasPermission(ADMIN)) addAll(listOf("status", "reload", "revert"))
-            if (source.sender.hasPermission(EDIT)) addAll(listOf("apply", "image"))
+            if (source.sender.hasPermission(EDIT)) addAll(listOf("edit", "image"))
+            if (source.sender.hasPermission(ADMIN)) addAll(listOf("status", "reload", "revert", "logout"))
         }
         return subs.filter { it.startsWith(prefix) }
     }

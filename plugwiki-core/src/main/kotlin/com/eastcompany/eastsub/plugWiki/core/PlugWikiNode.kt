@@ -82,12 +82,6 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     override fun putPage(path: String, markdown: String) = current.putPage(path, markdown)
     override fun publishPage(path: String, markdown: String) = current.publishPage(path, markdown)
 
-    /** Web で書いた下書きを反映する（中継モードではメインに問い合わせるので、メインスレッドで呼ばない） */
-    fun applyDraft(code: String, by: String): PlugWikiCore.ApplyResult = when (val w = current) {
-        is PlugWikiCore -> w.applyDraft(code, by)
-        is RelayWiki -> w.applyDraft(code, by)
-        else -> PlugWikiCore.ApplyResult(false, "下書きを反映できません")
-    }
     /** `/plugwiki revert <プレイヤー> [時間]`：荒らしの編集をまとめて戻す（中継モードは通信するので、メインスレッドで呼ばない） */
     fun revertPlayer(player: String, hours: Long, by: String, apply: Boolean): PlugWikiCore.RevertResult = when (val w = current) {
         is PlugWikiCore -> w.revertPlayer(player, java.time.Instant.now().minus(java.time.Duration.ofHours(hours)), by, apply)
@@ -98,11 +92,18 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     /** ゲーム内に出す文 */
     fun revertLines(r: PlugWikiCore.RevertResult): List<String> = RevertJson.lines(r)
 
-    /** `/plugwiki image`：編集画面に画像を貼る許可のリンクを作る（中継モードは通信するので、メインスレッドで呼ばない） */
-    fun issueImageLink(by: String): PlugWikiCore.ImageResult = when (val w = current) {
-        is PlugWikiCore -> w.issueImageLink(by)
-        is RelayWiki -> w.issueImageLink(by)
-        else -> PlugWikiCore.ImageResult(false, "画像を貼る許可を出せません")
+    /** `/plugwiki edit`：Web で編集する許可のリンクを作る（中継モードは通信するので、メインスレッドで呼ばない） */
+    fun issueEditLink(by: String): PlugWikiCore.ImageResult = when (val w = current) {
+        is PlugWikiCore -> w.issueEditLink(by)
+        is RelayWiki -> w.issueEditLink(by)
+        else -> PlugWikiCore.ImageResult(false, "編集の許可を出せません")
+    }
+
+    /** `/plugwiki logout <プレイヤー>`：その人の編集の許可を全部やめる（中継モードは通信するので、メインスレッドで呼ばない） */
+    fun logoutPlayer(player: String): PlugWikiCore.ImageResult = when (val w = current) {
+        is PlugWikiCore -> w.logoutPlayer(player)
+        is RelayWiki -> w.logoutPlayer(player)
+        else -> PlugWikiCore.ImageResult(false, "許可をやめられません")
     }
 
     /** `/plugwiki image <名前> <URL>`：画像を一時置き場に入れる（通信するので、メインスレッドで呼ばない） */

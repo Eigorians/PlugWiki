@@ -35,7 +35,12 @@ pages-dir: pages
 files-dir: files
 max-image-size-mb: 5
 
-# 画像の一時置き場（編集画面に貼った画像を、反映されるまで置く場所）。空ならプラグインフォルダの image-inbox
+# Web で編集できる許可の日数。ゲーム内で /vwiki edit を実行し、チャットのリンクを開いたブラウザーは、
+# この日数のあいだ保存がそのまま反映される（編集した人としてマイクラの名前が残る）。
+# 許可は管理者が /plugwiki logout <プレイヤー>（プロキシでは /vwiki logout）でいつでもやめられる
+edit-session-days: 7
+
+# 画像の一時置き場（編集画面に貼った画像を、保存されるまで置く場所）。空ならプラグインフォルダの image-inbox
 # 書き込みが多いので、容量に余裕のある HDD に置くのがおすすめ（例: D:/plugwiki-inbox。絶対パスも書ける）
 image-inbox-dir: ""
 

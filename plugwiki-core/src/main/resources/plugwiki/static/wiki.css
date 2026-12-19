@@ -334,10 +334,10 @@ pre.diff .ins { background: #e3f7e3; color: #176317; display: block; }
 .badge.live { background: #e6f0ff; color: #2459a6; }
 .badge.human { background: #fff1db; color: #9a5b00; }
 .editor-text { width: 100%; font-family: Consolas, "Courier New", monospace; font-size: 14px; padding: 8px; border: 1px solid #ccc; }
-.editor-save, .draft-command code { font-size: 15px; }
+.editor-save { font-size: 15px; }
+.editor-save[disabled] { opacity: .5; cursor: not-allowed; }
+.login-needed { border: 2px solid #e0a800; background: #fff8e1; padding: 10px 14px; margin: 8px 0 12px; }
 .editor-save { background: var(--accent); color: #fff; border: none; border-radius: 4px; padding: 8px 20px; font-weight: 700; cursor: pointer; }
-.draft-command { margin: 12px 0; }
-.draft-command code { display: inline-block; font-size: 22px; padding: 8px 16px; background: #222; color: #fff; user-select: all; }
 .draft-preview { border: 1px dashed var(--line); padding: 8px 16px; }
 .wiki-body p.error { color: #c00; font-weight: 700; }
 

@@ -47,10 +47,11 @@ class PlugWikiPaper : JavaPlugin() {
     }
 
     /** 下書きの反映（中継モードではメインに問い合わせるので裏で行い、結果はメインスレッドで返す） */
-    fun applyDraft(code: String, by: String, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.ApplyResult) -> Unit) {
+    /** /plugwiki logout：その人の Web で編集する許可を全部やめる。中継モードは通信するので非同期で */
+    fun logoutPlayer(player: String, by: String, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.ImageResult) -> Unit) {
         server.scheduler.runTaskAsynchronously(this, Runnable {
-            val result = wiki.applyDraft(code, by)
-            if (result.ok) logger.info("$by が Wiki の下書き ${code.uppercase()} を反映しました: ${result.path}")
+            val result = wiki.logoutPlayer(player)
+            if (result.ok) logger.info("$by が $player の Wiki の編集の許可をやめました: ${result.message}")
             server.scheduler.runTask(this, Runnable { done(result) })
         })
     }
@@ -64,11 +65,11 @@ class PlugWikiPaper : JavaPlugin() {
         })
     }
 
-    /** /plugwiki image（引数なし）：画像を貼る許可のリンク。中継モードは通信するので非同期で */
-    fun issueImageLink(by: String, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.ImageResult) -> Unit) {
+    /** /plugwiki edit：Web で編集する許可のリンク。中継モードは通信するので非同期で */
+    fun issueEditLink(by: String, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.ImageResult) -> Unit) {
         server.scheduler.runTaskAsynchronously(this, Runnable {
-            val result = wiki.issueImageLink(by)
-            if (result.ok) logger.info("$by に Wiki の画像を貼る許可のリンクを出しました")
+            val result = wiki.issueEditLink(by)
+            if (result.ok) logger.info("$by に Wiki を編集する許可のリンクを出しました")
             server.scheduler.runTask(this, Runnable { done(result) })
         })
     }
@@ -105,6 +106,7 @@ class PlugWikiPaper : JavaPlugin() {
             pagesDir = dataFolder.toPath().resolve(c.getString("pages-dir", "pages")!!),
             filesDir = dataFolder.toPath().resolve(c.getString("files-dir", "files")!!),
             maxFileMb = c.getInt("max-image-size-mb", 5),
+            editSessionDays = c.getInt("edit-session-days", 7),
             // 空ならプラグインフォルダの image-inbox。絶対パスも書ける（D:/wiki-inbox など）
             inboxDir = c.getString("image-inbox-dir").orEmpty().trim().ifEmpty { null }?.let { dataFolder.toPath().resolve(it) },
             mcEmoji = c.getBoolean("mc-emoji", true),

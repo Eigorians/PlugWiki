@@ -28,7 +28,7 @@ class RevisionTest {
 
     private fun humanEdit(w: PlugWikiCore, path: String, text: String, by: String = "Steve") {
         val base = w.getPage(path)?.let(PageMetaStore::hash)
-        assertTrue(w.applyDraft(w.drafts.create(path, text, base, "client").code, by).ok)
+        assertTrue(w.saveEdit(path, text, base, by).ok)
     }
 
     private fun revs(w: PlugWikiCore, path: String) = w.meta(path)!!.history.mapNotNull { it.rev }
@@ -66,10 +66,33 @@ class RevisionTest {
         repeat(PageMetaStore.MAX_HISTORY + 5) { i -> w.write("P/a", "# a\n$i", Source.HUMAN, "Steve", Instant.ofEpochMilli(1_000_000L + i)) }
         val kept = revs(w, "P/a")
         assertEquals(PageMetaStore.MAX_HISTORY, kept.size)
-        val files = dir.resolve(".plugwiki/history/P/a").listDirectoryEntries("*.rev").map { it.fileName.toString().removeSuffix(".rev") }.toSet()
+        val files = dir.resolve(".plugwiki/history/P/a").listDirectoryEntries("*.rev.gz").map { it.fileName.toString().removeSuffix(".rev.gz") }.toSet()
         assertEquals(kept.toSet(), files)
         // 記録に無い版は引けない
         assertNull(w.revision("P/a", "1000000-" + PageMetaStore.hash("# a\n0")))
+    }
+
+    /** 版は圧縮して置く。前の版の PlugWiki が置いた、圧縮していない .rev も読めて、要らなくなれば消える */
+    @Test
+    fun revisionsAreCompressedAndOldFilesStillWork() {
+        val dir = Files.createTempDirectory("plugwiki-rev")
+        val store = RevisionStore(dir)
+        val text = "# 長い本文\n" + "同じような文がくり返されるページです。\n".repeat(200)
+        val id = store.save("P/a", text, Instant.ofEpochMilli(1_000L))
+        val gz = dir.resolve(".plugwiki/history/P/a/$id.rev.gz")
+        assertTrue(Files.size(gz) * 5 < text.toByteArray().size, "圧縮されている: ${Files.size(gz)} バイト")
+        assertEquals(text, store.read("P/a", id))
+
+        // 前の版の PlugWiki が置いた .rev
+        val oldId = "500-" + PageMetaStore.hash("# 古い")
+        Files.writeString(dir.resolve(".plugwiki/history/P/a/$oldId.rev"), "# 古い")
+        assertEquals("# 古い", store.read("P/a", oldId))
+        // 同じ版をもう一度保存しても、.rev があれば作り直さない
+        store.save("P/a", "# 古い", Instant.ofEpochMilli(500L))
+        assertFalse(Files.exists(dir.resolve(".plugwiki/history/P/a/$oldId.rev.gz")))
+        store.prune("P/a", setOf(id))
+        assertNull(store.read("P/a", oldId))
+        assertEquals(text, store.read("P/a", id))
     }
 
     @Test
@@ -87,8 +110,8 @@ class RevisionTest {
         w.write("P/a", "# a\n1", Source.HUMAN, "Steve")
         w.write("P/a/sub", "# sub\n1", Source.HUMAN, "Steve")
         w.deletePage("P/a")
-        assertTrue(dir.resolve(".plugwiki/history/P/a").listDirectoryEntries("*.rev").isEmpty())
-        assertEquals(1, dir.resolve(".plugwiki/history/P/a/sub").listDirectoryEntries("*.rev").size)
+        assertTrue(dir.resolve(".plugwiki/history/P/a").listDirectoryEntries("*.rev*").isEmpty())
+        assertEquals(1, dir.resolve(".plugwiki/history/P/a/sub").listDirectoryEntries("*.rev*").size)
         // ページを置く場所の外は指せない
         assertNull(RevisionStore(dir).read("../x", "1-" + "0".repeat(24)))
     }
@@ -122,7 +145,7 @@ class RevisionTest {
         assertFalse(client.get("/history/P/a?rev=$now").bodyAsText().contains("この版に戻す"))
         assertEquals(HttpStatusCode.NotFound, client.get("/history/P/a?rev=1-" + "0".repeat(24)).status)
 
-        // 戻すは、その版の本文を入れた編集画面（下書きを作り、ゲーム内で反映する）
+        // 戻すは、その版の本文を入れた編集画面（保存すると戻る）
         val editor = client.get("/edit/P/a?rev=$old").bodyAsText()
         assertContains(editor, "前の版")
         assertContains(editor, "元の文")

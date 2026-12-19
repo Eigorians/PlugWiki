@@ -10,5 +10,5 @@ permissions:
     description: /plugwiki reload などの管理コマンド
     default: op
   plugwiki.edit:
-    description: /plugwiki apply で、Web で書いた下書きを自分の名前でページに反映する
+    description: /plugwiki edit のリンクで、Web から自分の名前で編集できるようにする
     default: true

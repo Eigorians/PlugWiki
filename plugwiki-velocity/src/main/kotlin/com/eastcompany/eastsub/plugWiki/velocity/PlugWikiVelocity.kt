@@ -75,15 +75,16 @@ class PlugWikiVelocity @Inject constructor(
     }
 
     /** 下書きの反映（中継モードではメインに問い合わせるので裏で行う） */
-    fun applyDraft(code: String, by: String, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.ApplyResult) -> Unit) {
+    /** /vwiki logout：その人の Web で編集する許可を全部やめる（中継モードは通信するので、別スレッドで） */
+    fun logoutPlayer(player: String, by: String, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.ImageResult) -> Unit) {
         proxy.scheduler.buildTask(this, Runnable {
-            val result = wiki.applyDraft(code, by)
-            if (result.ok) logger.info("{} が Wiki の下書き {} を反映しました: {}", by, code.uppercase(), result.path)
+            val result = wiki.logoutPlayer(player)
+            if (result.ok) logger.info("{} が {} の Wiki の編集の許可をやめました: {}", by, player, result.message)
             done(result)
         }).schedule()
     }
 
-    /** /vwiki image：URL から画像を取るので、別スレッドで実行する */
+    /** /vwiki revert：ページを読み書きするので、別スレッドで実行する */
     fun revertPlayer(player: String, hours: Long, by: String, apply: Boolean, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.RevertResult) -> Unit) {
         proxy.scheduler.buildTask(this, Runnable {
             val result = wiki.revertPlayer(player, hours, by, apply)
@@ -92,14 +93,16 @@ class PlugWikiVelocity @Inject constructor(
         }).schedule()
     }
 
-    fun issueImageLink(by: String, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.ImageResult) -> Unit) {
+    /** /vwiki edit：Web で編集する許可のリンク（中継モードは通信するので、別スレッドで） */
+    fun issueEditLink(by: String, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.ImageResult) -> Unit) {
         proxy.scheduler.buildTask(this, Runnable {
-            val result = wiki.issueImageLink(by)
-            if (result.ok) logger.info("{} に Wiki の画像を貼る許可のリンクを出しました", by)
+            val result = wiki.issueEditLink(by)
+            if (result.ok) logger.info("{} に Wiki を編集する許可のリンクを出しました", by)
             done(result)
         }).schedule()
     }
 
+    /** /vwiki image <名前> <URL>：URL から画像を取るので、別スレッドで実行する */
     fun addImage(name: String, url: String, by: String, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.ImageResult) -> Unit) {
         proxy.scheduler.buildTask(this, Runnable {
             val result = wiki.addImage(name, url, by)
@@ -140,6 +143,7 @@ class PlugWikiVelocity @Inject constructor(
             pagesDir = dataDir.resolve(str("pages-dir", "pages")),
             filesDir = dataDir.resolve(str("files-dir", "files")),
             maxFileMb = int("max-image-size-mb", 5),
+            editSessionDays = int("edit-session-days", 7),
             inboxDir = str("image-inbox-dir", "").trim().ifEmpty { null }?.let { dataDir.resolve(it) },
             mcEmoji = bool("mc-emoji", true),
             // プロキシにはマイクラのバージョンがないので、空なら最新のリリース

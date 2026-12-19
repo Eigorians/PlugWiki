@@ -406,7 +406,7 @@ private fun FlowContent.emojiList(names: List<String>) {
 private fun editCrumbs(wiki: PlugWikiCore, path: String, label: String) =
     listOf(Crumb(wiki.config.title, "/"), Crumb(path, if (wiki.pageExists(path)) PagePaths.urlPath(path) else null), Crumb(label, null))
 
-/** 編集画面。保存すると下書きになり、ゲーム内のコマンドで反映する */
+/** 編集画面。ゲーム内の `/plugwiki edit` のリンクで許可を受けたブラウザーだけが保存でき、保存するとすぐ反映される */
 internal suspend fun ApplicationCall.respondEditor(
     wiki: PlugWikiCore, path: String, text: String? = null, error: String? = null, notice: String? = null,
 ) {
@@ -420,8 +420,19 @@ internal suspend fun ApplicationCall.respondEditor(
                 p { +reason }
                 return@div
             }
+            val session = editSession(wiki)
             if (error != null) p("error") { +error }
             if (notice != null) p("note") { strong { +notice } }
+            if (session == null) {
+                div("login-needed") {
+                    strong { +"保存するには、マイクラでの確認が要ります。" }
+                    +" マイクラで "
+                    code { +"/wiki edit" }
+                    +"（プロキシでは "
+                    code { +"/vwiki edit" }
+                    +"）を実行して、チャットに出たリンクをクリックしてください。そのブラウザーで ${wiki.editAccess.sessionLabel}、保存するとすぐ反映されるようになります（荒らし対策。編集した人としてマイクラの名前が残ります）。"
+                }
+            }
             wiki.meta(path)?.let { m ->
                 if (m.kind == Source.RESOURCE) p("note") {
                     +"このページはプラグインの説明ページです。編集すると、人の編集が優先され、プラグインが送ってくる内容では上書きされなくなります。"
@@ -429,18 +440,11 @@ internal suspend fun ApplicationCall.respondEditor(
             }
             form(action = editUrl(path), method = FormMethod.post, classes = "editor") {
                 hiddenInput(name = "base") { value = current?.let(PageMetaStore::hash) ?: "new" }
-                val session = imageSession(wiki)
                 div("editor-toolbar") {
                     button(type = ButtonType.button, classes = "open-image-picker") { +"🖼 画像を貼る" }
                     if (session != null) {
                         span("note paste-on") {
-                            +"画像はコピー＆ペースト（Ctrl+V）かドラッグで貼れます（${session.player}・${session.expiresAt.format(DATE_TIME)} まで）。"
-                        }
-                    } else {
-                        span("note") {
-                            +"画像をコピー＆ペーストで貼るには、マイクラで "
-                            code { +"/plugwiki image" }
-                            +" を実行して、出てきたリンクを開いてください。"
+                            +"${session.player} として編集中（${session.expiresAt.format(DATE_TIME)} まで）。画像はコピー＆ペースト（Ctrl+V）かドラッグで貼れます。"
                         }
                     }
                 }
@@ -453,7 +457,12 @@ internal suspend fun ApplicationCall.respondEditor(
                     }
                     div("editor-preview wiki-body") { id = "editor-preview"; attributes["data-path"] = path }
                 }
-                p { button(classes = "editor-save") { +"下書きを保存" } }
+                p {
+                    button(classes = "editor-save") {
+                        if (session == null) attributes["disabled"] = "disabled"
+                        +"保存"
+                    }
+                }
             }
             dialog("image-picker") {
                 id = "image-picker"
@@ -465,75 +474,53 @@ internal suspend fun ApplicationCall.respondEditor(
                     +"マイクラで "
                     code { +"/plugwiki image <名前> <URL>" }
                     +" を実行すると、画像がここに入ります（${wiki.inbox().ttlHours} 時間で消えます）。URL は imgur などの画像の直リンク（https）。"
-                    +"貼った画像は、下書きを反映したときにページに保存されます。"
+                    +"貼った画像は、保存したときにページに保存されます。"
                 }
                 div { id = "image-picker-list" }
             }
             script(src = "/static/editor.js") { defer = true }
             p("note") {
-                +"保存しただけではページは変わりません。表示される番号を、マイクラにログインしてコマンドで入力すると反映されます（荒らし対策）。書き方は "
+                +"書き方は "
                 a(href = PagePaths.urlPath("記法ガイド")) { +"記法ガイド" }
                 +" を見てください。"
+                if (session != null) {
+                    +" 編集の許可は "
+                    a(href = "/session") { +"こちら" }
+                    +" でやめられます（共用の PC など）。"
+                }
             }
         }
     }
 }
 
-/** 下書きを保存した後の画面。反映のコマンドとプレビュー */
-internal suspend fun ApplicationCall.respondDraftSaved(wiki: PlugWikiCore, draft: DraftStore.Draft) {
-    val preview = wiki.renderText(draft.text, draft.path)
-    respondWiki(wiki, "下書きを保存しました", editCrumbs(wiki, draft.path, "下書き")) {
-        pageInfo(wiki.config.title, "下書きを保存しました", null)
-        div("wiki-body") {
-            id = "wikibody"
-            p { +"まだページには反映されていません。マイクラにログインして、次のコマンドを実行してください。" }
-            div("draft-command") {
-                code { +"/plugwiki apply ${draft.code}" }
-            }
-            p("note") {
-                +"${wiki.drafts.ttlMinutes} 分以内に実行してください。プロキシ（Velocity）では "
-                code { +"/vwiki apply ${draft.code}" }
-                +"。反映すると、編集した人としてマイクラの名前が残ります。"
-            }
-            h2 { +"プレビュー" }
-            div("draft-preview") {
-                preview.title?.let { h1("page-name") { +it } }
-                unsafe { +preview.html }
-            }
-        }
-    }
-}
+/** Web で編集する許可（ブラウザーのクッキー）。無ければ null */
+internal fun ApplicationCall.editSession(wiki: PlugWikiCore): EditAccess.Session? =
+    wiki.editAccess.session(request.cookies[EditAccess.COOKIE])
 
-/** 画像を貼る許可（ブラウザーのクッキー）。無ければ null */
-internal fun ApplicationCall.imageSession(wiki: PlugWikiCore): ImageAccess.Session? =
-    wiki.imageAccess.session(request.cookies[ImageAccess.COOKIE])
-
-/** 画像を貼る許可の画面（/token/ のリンクを開いた後） */
-internal suspend fun ApplicationCall.respondImageAccess(wiki: PlugWikiCore, session: ImageAccess.Session?, error: String?) {
-    val crumbs = listOf(Crumb(wiki.config.title, "/"), Crumb("画像の貼り付け", null))
-    respondWiki(wiki, "画像の貼り付け", crumbs, if (error != null) HttpStatusCode.Forbidden else HttpStatusCode.OK) {
-        pageInfo(wiki.config.title, "画像の貼り付け", null)
+/** 編集の許可の画面（/token/ のリンクを開いた後） */
+internal suspend fun ApplicationCall.respondEditAccess(wiki: PlugWikiCore, session: EditAccess.Session?, error: String?) {
+    val crumbs = listOf(Crumb(wiki.config.title, "/"), Crumb("編集の許可", null))
+    respondWiki(wiki, "編集の許可", crumbs, if (error != null) HttpStatusCode.Forbidden else HttpStatusCode.OK) {
+        pageInfo(wiki.config.title, "編集の許可", null)
         div("wiki-body") {
             id = "wikibody"
             if (error != null) p("error") { +error }
             if (session != null) {
                 p {
-                    strong { +"${session.player}" }
-                    +" として、このブラウザーで画像を貼れます（${session.expiresAt.format(DATE_TIME)} まで）。"
+                    strong { +session.player }
+                    +" として、このブラウザーで Wiki を編集できます（${session.expiresAt.format(DATE_TIME)} まで）。"
                 }
                 p {
-                    +"編集画面の本文に、画像をコピー＆ペースト（Ctrl+V）するか、画像ファイルをドラッグしてください。"
-                    +"大きい画像は自動で縮小します。貼った画像は、下書きを保存して "
-                    code { +"/plugwiki apply" }
-                    +" で反映したときにページに保存されます（反映しなければ 30 分ほどで消えます）。"
+                    +"ページの下の「編集」から書いて保存すると、すぐ反映されます。編集記録には ${session.player} の名前が残ります。"
+                    +"編集画面の本文には、画像をコピー＆ペースト（Ctrl+V）するか、画像ファイルをドラッグして貼れます（大きい画像は自動で縮小します）。"
                 }
-                form(action = "/image-access/logout", method = FormMethod.post) {
+                form(action = "/session/logout", method = FormMethod.post) {
                     button(classes = "small-button") { +"このブラウザーの許可をやめる" }
                 }
             } else if (error == null) {
                 p {
-                    +"このブラウザーには、画像を貼る許可がありません。マイクラで "
-                    code { +"/plugwiki image" }
+                    +"このブラウザーには、編集の許可がありません。マイクラで "
+                    code { +"/wiki edit" }
                     +" を実行して、チャットに出たリンクを開いてください。"
                 }
             }
@@ -586,7 +573,7 @@ internal suspend fun ApplicationCall.respondHistory(wiki: PlugWikiCore, path: St
     }
 }
 
-/** 保存した前の版。今の版との違いと、その版で下書きを作るボタン */
+/** 保存した前の版。今の版との違いと、その版で編集画面を開くボタン */
 internal suspend fun ApplicationCall.respondRevision(wiki: PlugWikiCore, path: String, revId: String) {
     val text = wiki.revision(path, revId)
     if (text == null) {
@@ -610,8 +597,8 @@ internal suspend fun ApplicationCall.respondRevision(wiki: PlugWikiCore, path: S
                 isCurrent -> p("note") { +"今の版と同じです。" }
                 reason != null -> p("note") { +reason }
                 else -> {
-                    p { a(href = editUrl(path) + "?rev=" + revId, classes = "download-button restore") { +"この版に戻す（下書きを作る）" } }
-                    p("note") { +"押すと、この版の本文で編集画面が開きます。下書きを保存し、ゲーム内のコマンドで反映すると戻ります。" }
+                    p { a(href = editUrl(path) + "?rev=" + revId, classes = "download-button restore") { +"この版に戻す" } }
+                    p("note") { +"押すと、この版の本文で編集画面が開きます。保存すると戻ります。" }
                 }
             }
             p { a(href = historyUrl(path)) { +"編集記録に戻る" } }

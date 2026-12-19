@@ -28,6 +28,7 @@ fun main() {
         pagesDir = Path.of(env["PLUGWIKI_DIR"] ?: "pages"),
         filesDir = env["PLUGWIKI_FILES_DIR"]?.let { Path.of(it) },
         inboxDir = env["PLUGWIKI_INBOX_DIR"]?.takeIf { it.isNotBlank() }?.let { Path.of(it) },
+        editSessionDays = env["PLUGWIKI_EDIT_SESSION_DAYS"]?.toIntOrNull() ?: 7,
         mcEmoji = env["PLUGWIKI_MC_EMOJI"]?.toBooleanStrictOrNull() ?: true,
         minecraftVersion = env["PLUGWIKI_MC_VERSION"].orEmpty(),
         // リソースパックのフォルダ（; 区切りで複数）

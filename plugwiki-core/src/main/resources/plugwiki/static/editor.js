@@ -184,7 +184,7 @@
     b.addEventListener("click", openPicker);
   });
 
-  // ---- 画像のコピー＆ペースト・ドラッグ（ゲーム内の /plugwiki image のリンクで許可した人だけ） ----
+  // ---- 画像のコピー＆ペースト・ドラッグ（ゲーム内の /wiki edit のリンクで許可した人だけ） ----
   var canPasteImage = ta.getAttribute("data-paste") === "1";
   var maxBytes = parseInt(ta.getAttribute("data-max-bytes"), 10) || 5 * 1024 * 1024;
   var MAX_SIDE = 1920;          // これより大きい画像は縮める
@@ -228,7 +228,7 @@
 
   function uploadImages(files) {
     if (!canPasteImage) {
-      toast("画像を貼るには、マイクラで /plugwiki image を実行して、出てきたリンクを開いてください", true);
+      toast("画像を貼るには、マイクラで /wiki edit を実行して、出てきたリンクを開いてください", true);
       return;
     }
     var pos = ta.selectionEnd;

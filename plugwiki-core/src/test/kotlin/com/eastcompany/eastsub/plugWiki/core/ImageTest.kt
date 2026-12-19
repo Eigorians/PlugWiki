@@ -3,6 +3,8 @@ package com.eastcompany.eastsub.plugWiki.core
 import com.sun.net.httpserver.HttpServer
 import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.http.HttpHeaders
 import io.ktor.client.statement.bodyAsText
 import io.ktor.client.statement.readRawBytes
 import io.ktor.http.HttpStatusCode
@@ -123,8 +125,7 @@ class ImageTest {
         // 同じ名前の別の画像がページに既にあれば、番号を付けて分ける
         w.putFile("P/a/ボール.png", png(9))
         val text = "# a\n![ボール|200](${entry.url}) と ![もう一度](${entry.url})"
-        val draft = w.drafts.create("P/a", text, null, "c")
-        val applied = w.applyDraft(draft.code, "Steve")
+        val applied = w.saveEdit("P/a", text, null, "Steve")
         assertTrue(applied.ok, applied.message)
         val page = w.getPage("P/a")!!
         val fileUrl = PagePaths.fileUrlPath("P/a/ボール_2.png")
@@ -132,9 +133,8 @@ class ImageTest {
         assertContentEquals(png(1), w.fileStore().read("P/a/ボール_2.png"))
         assertContentEquals(png(9), w.fileStore().read("P/a/ボール.png"), "元のファイルは変えない")
 
-        // 消えた一時画像を使った下書きは反映しない
-        val gone = w.drafts.create("P/b", "# b\n![x](/inbox/Steve/%E7%84%A1%E3%81%84.png)", null, "c")
-        val failed = w.applyDraft(gone.code, "Steve")
+        // 消えた一時画像を使った本文は保存しない
+        val failed = w.saveEdit("P/b", "# b\n![x](/inbox/Steve/%E7%84%A1%E3%81%84.png)", null, "Steve")
         assertFalse(failed.ok)
         assertContains(failed.message, "消えています")
         assertNull(w.getPage("P/b"))
@@ -169,15 +169,16 @@ class ImageTest {
             assertContains(preview, "width:120px")
             assertFalse(preview.contains("<b>x</b>"))
 
-            // 置き場に無い画像を使った下書きは保存させない
+            // 置き場に無い画像を使った本文は保存させない
+            val cookie = w.sessionCookie("Steve")
             val bad = client.submitForm("/edit/P/x", parameters {
                 append("base", "new"); append("text", "# x\n![x](/inbox/Steve/%E7%84%A1.png)")
-            }).bodyAsText()
+            }) { header(HttpHeaders.Cookie, cookie) }.bodyAsText()
             assertContains(bad, "見つかりません")
-            val ok = client.submitForm("/edit/P/x", parameters {
+            client.submitForm("/edit/P/x", parameters {
                 append("base", "new"); append("text", "# x\n![赤](/inbox/Steve/%E8%B5%A4.png)")
-            }).bodyAsText()
-            assertNotNull(Regex("""/plugwiki apply ([A-Z0-9]{6})""").find(ok))
+            }) { header(HttpHeaders.Cookie, cookie) }
+            assertContains(assertNotNull(w.getPage("P/x")), "/files/")
         }
     }
 

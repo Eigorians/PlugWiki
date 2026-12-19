@@ -75,7 +75,7 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
 
         get("/list") { call.respondPageList(wiki) }
 
-        // ---- 編集（下書きを作り、ゲーム内のコマンドで反映する） ----
+        // ---- 編集（ゲーム内の /plugwiki edit のリンクで許可を受けたブラウザーだけが保存できる） ----
         get("/edit/{path...}") {
             val path = call.pagePathOrNull() ?: return@get call.respond(HttpStatusCode.BadRequest, "不正なページ名です")
             // 編集記録の「この版に戻す」から来たら、その版の本文を入れて開く
@@ -84,7 +84,7 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
                 val text = wiki.revision(path, rev) ?: return@get call.respondEditor(wiki, path, error = "その版は見つかりません（古くなって消えたか、番号の間違い）")
                 return@get call.respondEditor(
                     wiki, path, text,
-                    notice = "前の版 ${revisionLabel(wiki, path, rev)} の本文を読み込みました。下書きを保存して反映すると、この版に戻ります",
+                    notice = "前の版 ${revisionLabel(wiki, path, rev)} の本文を読み込みました。保存すると、この版に戻ります",
                 )
             }
             call.respondEditor(wiki, path)
@@ -99,49 +99,48 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
             if (text.isBlank()) return@post call.respondEditor(wiki, path, text, "本文が空です")
             if (text.toByteArray().size > MAX_BODY_BYTES) return@post call.respondEditor(wiki, path, text, "本文が長すぎます")
             val base = form["base"]?.takeUnless { it == "new" }
+            // 編集できるのは、ゲーム内の /plugwiki edit のリンクで許可を受けたブラウザーだけ（荒らし対策。名前が残る）
+            val session = call.editSession(wiki)
+                ?: return@post call.respondEditor(wiki, path, text, "保存するには、マイクラで /wiki edit を実行して、チャットに出たリンクを開いてください（書いた本文は残っています）")
             wiki.missingInboxImage(text)?.let { key ->
                 return@post call.respondEditor(wiki, path, text, "一時画像「$key」が見つかりません（期限切れで消えたか、名前の間違い）。貼り直してください")
             }
-            val draft = try {
-                wiki.drafts.create(path, text, base, call.request.origin.remoteHost)
-            } catch (e: IllegalStateException) {
-                return@post call.respondEditor(wiki, path, text, e.message)
-            }
-            wiki.keepInboxImages(draft.text, wiki.drafts.expiresAt(draft))
-            call.respondDraftSaved(wiki, draft)
+            val r = wiki.saveEdit(path, text, base, session.player)
+            if (!r.ok) return@post call.respondEditor(wiki, path, text, r.message)
+            call.respondRedirect(PagePaths.urlPath(path))
         }
 
-        // ゲーム内の /plugwiki image で出したリンク。トークンを使い切り、このブラウザーに画像を貼る許可を渡す
-        get("${ImageAccess.TOKEN_PREFIX}{token}") {
+        // ゲーム内の /plugwiki edit で出したリンク。トークンを使い切り、このブラウザーに編集の許可を渡す
+        get("${EditAccess.TOKEN_PREFIX}{token}") {
             call.response.headers.append("Referrer-Policy", "no-referrer")
             call.response.headers.append(HttpHeaders.CacheControl, "no-store")
-            val r = wiki.imageAccess.redeem(call.parameters["token"].orEmpty())
-                ?: return@get call.respondImageAccess(wiki, null, "このリンクは使えません（使用済みか、期限切れです）。マイクラでもう一度 /plugwiki image を実行してください")
+            val r = wiki.editAccess.redeem(call.parameters["token"].orEmpty())
+                ?: return@get call.respondEditAccess(wiki, null, "このリンクは使えません（使用済みか、期限切れです）。マイクラでもう一度 /wiki edit を実行してください")
             val secure = if (wiki.config.baseUrl.startsWith("https://")) "; Secure" else ""
             call.response.headers.append(
                 HttpHeaders.SetCookie,
-                "${ImageAccess.COOKIE}=${r.first}; Path=/; Max-Age=${wiki.imageAccess.sessionTtl.seconds}; HttpOnly; SameSite=Lax$secure",
+                "${EditAccess.COOKIE}=${r.first}; Path=/; Max-Age=${wiki.editAccess.sessionTtl.seconds}; HttpOnly; SameSite=Lax$secure",
             )
             // トークンの入った URL を履歴に残さないよう、すぐ別の URL へ移す
-            call.respondRedirect("/image-access")
+            call.respondRedirect("/session")
         }
 
-        get("/image-access") {
+        get("/session") {
             call.response.headers.append(HttpHeaders.CacheControl, "no-store")
-            call.respondImageAccess(wiki, call.imageSession(wiki), null)
+            call.respondEditAccess(wiki, call.editSession(wiki), null)
         }
 
-        // 画像を貼る許可をやめる（共用の PC など）
-        post("/image-access/logout") {
-            wiki.imageAccess.revoke(call.request.cookies[ImageAccess.COOKIE])
-            call.response.headers.append(HttpHeaders.SetCookie, "${ImageAccess.COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
-            call.respondRedirect("/image-access")
+        // このブラウザーの編集の許可をやめる（共用の PC など）
+        post("/session/logout") {
+            wiki.editAccess.revoke(call.request.cookies[EditAccess.COOKIE])
+            call.response.headers.append(HttpHeaders.SetCookie, "${EditAccess.COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
+            call.respondRedirect("/session")
         }
 
         // 編集画面に貼った画像を一時置き場に入れる（許可のある人だけ）
         post("/api/paste") {
-            val s = call.imageSession(wiki)
-                ?: return@post call.respond(HttpStatusCode.Forbidden, "画像を貼るには、マイクラで /plugwiki image を実行して、出てきたリンクを開いてください")
+            val s = call.editSession(wiki)
+                ?: return@post call.respond(HttpStatusCode.Forbidden, "画像を貼るには、マイクラで /wiki edit を実行して、出てきたリンクを開いてください")
             // ほかのサイトから送らせない（画像の Content-Type はブラウザーが事前に確かめるので、ほかのサイトからは送れない）
             if (call.request.header(HttpHeaders.ContentType)?.startsWith("image/") != true) return@post call.respond(HttpStatusCode.UnsupportedMediaType)
             val max = wiki.config.maxFileMb.toLong() * 1024 * 1024
@@ -159,12 +158,26 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
             call.respondText(json.toString(), ContentType.Application.Json)
         }
 
-        // 中継モードのサーバーの /plugwiki image（引数なし）。画像を貼る許可のリンクを作る
-        post("/api/image-link") {
+        // 中継モードのサーバーの /plugwiki edit。Web で編集する許可のリンクを作る
+        post("/api/edit-link") {
             if (!call.authorized(wiki)) return@post call.respond(HttpStatusCode.Unauthorized)
             val by = runCatching { Json.parseToJsonElement(call.receiveText()).jsonObject["by"]!!.jsonPrimitive.content }
                 .getOrNull()?.takeIf { it.isNotBlank() } ?: return@post call.respond(HttpStatusCode.BadRequest, "by がありません")
-            val r = wiki.issueImageLink(by)
+            val r = wiki.issueEditLink(by)
+            val json = buildJsonObject {
+                put("ok", r.ok)
+                put("message", r.message)
+                r.url?.let { put("url", it) }
+            }
+            call.respondText(json.toString(), ContentType.Application.Json)
+        }
+
+        // 中継モードのサーバーの /plugwiki logout <プレイヤー>。その人の編集の許可を全部やめる
+        post("/api/logout") {
+            if (!call.authorized(wiki)) return@post call.respond(HttpStatusCode.Unauthorized)
+            val player = runCatching { Json.parseToJsonElement(call.receiveText()).jsonObject["player"]!!.jsonPrimitive.content }
+                .getOrNull()?.takeIf { it.isNotBlank() } ?: return@post call.respond(HttpStatusCode.BadRequest, "player がありません")
+            val r = wiki.logoutPlayer(player)
             val json = buildJsonObject {
                 put("ok", r.ok)
                 put("message", r.message)
@@ -243,7 +256,7 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
             val key = call.parameters.getAll("key").orEmpty().joinToString("/")
             val e = wiki.inbox().get(key) ?: return@get call.respond(HttpStatusCode.NotFound)
             // 貼った画像は、反映されるまで許可のある人にしか見せない（画像置き場として使われないように）
-            if (e.pasted && call.imageSession(wiki) == null) return@get call.respond(HttpStatusCode.NotFound)
+            if (e.pasted && call.editSession(wiki) == null) return@get call.respond(HttpStatusCode.NotFound)
             val data = wiki.inbox().read(e) ?: return@get call.respond(HttpStatusCode.NotFound)
             call.response.headers.append("X-Content-Type-Options", "nosniff")
             call.response.headers.append(HttpHeaders.CacheControl, "no-cache")
@@ -399,21 +412,6 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
                 val path = call.filePathOrNull(wiki) ?: return@delete call.respond(HttpStatusCode.BadRequest)
                 call.respond(if (wiki.deleteFile(path)) HttpStatusCode.NoContent else HttpStatusCode.NotFound)
             }
-        }
-
-        // 下書きの反映（中継モードのサーバーから、ゲーム内のコマンドで呼ばれる）
-        post("/api/drafts/{code}/apply") {
-            if (!call.authorized(wiki)) return@post call.respond(HttpStatusCode.Unauthorized)
-            val by = runCatching { Json.parseToJsonElement(call.receiveText()).jsonObject["by"]!!.jsonPrimitive.content }
-                .getOrNull()?.takeIf { it.isNotBlank() } ?: return@post call.respond(HttpStatusCode.BadRequest, "by がありません")
-            val r = wiki.applyDraft(call.parameters["code"].orEmpty(), by)
-            val json = buildJsonObject {
-                put("ok", r.ok)
-                put("message", r.message)
-                r.path?.let { put("path", it) }
-                r.url?.let { put("url", it) }
-            }
-            call.respondText(json.toString(), ContentType.Application.Json)
         }
 
         // 荒らしの編集をまとめて戻す（中継モードのサーバーから、管理者のコマンドで呼ばれる）

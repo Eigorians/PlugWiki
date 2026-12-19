@@ -88,29 +88,6 @@ class RelayWiki(
 
     override fun publishPage(path: String, markdown: String) = enqueue(Op.PutPage(PagePaths.require(path), markdown, Source.RESOURCE))
 
-    /** 下書きの反映はメインの Wiki で行う（その場で問い合わせるので、メインスレッドで呼ばない） */
-    fun applyDraft(code: String, by: String): PlugWikiCore.ApplyResult {
-        val req = write("/api/drafts/" + java.net.URLEncoder.encode(DraftStore.normalizeCode(code), Charsets.UTF_8) + "/apply")
-            .header("Content-Type", "application/json")
-            .POST(HttpRequest.BodyPublishers.ofString(kotlinx.serialization.json.buildJsonObject { put("by", kotlinx.serialization.json.JsonPrimitive(by)) }.toString()))
-            .build()
-        val res = try {
-            send(req)
-        } catch (e: Exception) {
-            return PlugWikiCore.ApplyResult(false, "メインの Wiki（$baseUrl）に届きません: $e")
-        }
-        if (res.statusCode() == 401) return PlugWikiCore.ApplyResult(false, "メインの Wiki に API キーを断られました。config.yml の api-key を確認してください")
-        return runCatching {
-            val o = Json.parseToJsonElement(res.body()).jsonObject
-            PlugWikiCore.ApplyResult(
-                ok = o["ok"]!!.jsonPrimitive.content.toBoolean(),
-                message = o["message"]!!.jsonPrimitive.content,
-                path = o["path"]?.jsonPrimitive?.contentOrNull,
-                url = o["path"]?.jsonPrimitive?.contentOrNull?.let { pageUrl(it) },
-            )
-        }.getOrElse { PlugWikiCore.ApplyResult(false, "メインの Wiki から思わぬ応答がありました: HTTP ${res.statusCode()}") }
-    }
-
     /** 画像の一時置き場への追加もメインの Wiki で行う（メインが URL から画像を取る。メインスレッドで呼ばない） */
     /** `/plugwiki revert`：メインの Wiki に、荒らしの編集をまとめて戻してもらう */
     fun revertPlayer(player: String, hours: Long, by: String, apply: Boolean): PlugWikiCore.RevertResult {
@@ -136,10 +113,17 @@ class RelayWiki(
             .getOrElse { PlugWikiCore.RevertResult(false, "メインの Wiki から思わぬ応答がありました: HTTP ${res.statusCode()}") }
     }
 
-    /** `/plugwiki image`（引数なし）：メインの Wiki に、画像を貼る許可のリンクを作ってもらう */
-    fun issueImageLink(by: String): PlugWikiCore.ImageResult {
-        val body = kotlinx.serialization.json.buildJsonObject { put("by", kotlinx.serialization.json.JsonPrimitive(by)) }
-        val req = write("/api/image-link")
+    /** `/plugwiki logout <プレイヤー>`：メインの Wiki で、その人の編集の許可を全部やめてもらう */
+    fun logoutPlayer(player: String): PlugWikiCore.ImageResult =
+        mainCall("/api/logout", kotlinx.serialization.json.buildJsonObject { put("player", kotlinx.serialization.json.JsonPrimitive(player)) })
+
+    /** `/plugwiki edit`：メインの Wiki に、Web で編集する許可のリンクを作ってもらう */
+    fun issueEditLink(by: String): PlugWikiCore.ImageResult =
+        mainCall("/api/edit-link", kotlinx.serialization.json.buildJsonObject { put("by", kotlinx.serialization.json.JsonPrimitive(by)) })
+
+    /** メインの Wiki の API を呼び、`ok` / `message` / `url` の答えを受け取る */
+    private fun mainCall(api: String, body: kotlinx.serialization.json.JsonObject): PlugWikiCore.ImageResult {
+        val req = write(api)
             .header("Content-Type", "application/json")
             .timeout(java.time.Duration.ofSeconds(20))
             .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
