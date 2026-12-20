@@ -321,6 +321,23 @@ class RelayWiki(
         return res.statusCode() == 204
     }
 
+    /** メインの Wiki の GitHub の状態（`/plugwiki downloads`）。使っていない・わからなければ null */
+    fun githubInfo(): Pair<String, Map<String, String>>? {
+        val res = runCatching { send(write("/api/downloads/github").GET().build()) }.getOrNull()?.takeIf { it.statusCode() == 200 } ?: return null
+        val o = Json.parseToJsonElement(res.body()).jsonObject
+        val summary = o["summary"]?.jsonPrimitive?.contentOrNull ?: return null
+        val states = o["states"]?.jsonObject.orEmpty().mapValues { it.value.jsonPrimitive.content }
+        return summary to states
+    }
+
+    /** `/plugwiki downloads sync`：メインの Wiki に、GitHub を今すぐ確かめてもらう */
+    fun githubSync(): List<String> {
+        val req = write("/api/downloads/github/sync").timeout(Duration.ofMinutes(10)).POST(HttpRequest.BodyPublishers.noBody()).build()
+        val res = runCatching { send(req) }.getOrElse { return listOf("メインの Wiki に届きません: $it") }
+        if (res.statusCode() != 200) return listOf("メインの Wiki に頼めませんでした（HTTP ${res.statusCode()}）。メインの PlugWiki が古いかもしれません")
+        return Json.parseToJsonElement(res.body()).jsonObject["lines"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
+    }
+
     override fun listDownloads(): List<com.eastcompany.eastsub.plugWiki.api.DownloadInfo> {
         val req = write("/api/downloads").GET().build()
         val res = runCatching { send(req) }.getOrNull()?.takeIf { it.statusCode() == 200 } ?: return emptyList()

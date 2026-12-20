@@ -225,6 +225,24 @@ server.scheduler.runTaskAsynchronously(this, Runnable {
 - `/plugwiki downloads` の [ダウンロード] は、その場で作った一時的な URL です
 - 中継モードでは、zip をその場でメインの Wiki へ送ります（送信待ちにはしません）。戻ってきたときにはメインで配れる状態なので、URL をすぐプレイヤーに送れます。送れなければ `IllegalStateException` になります
 - PlugWiki 1.2.2 以前では、このメソッドはありません（呼ぶと `AbstractMethodError`）。使うプラグインは、PlugWiki 1.2.3 以上を前提にしてください
+- Wiki の Web サーバーが起動できなかったとき（ポートが使用中など）は、`downloadUrl` と `getDownload` が null を返し、`putDownload` は `IllegalStateException` になります。プラグインは自分で配ってください
+
+#### GitHub から配る（回線の節約）
+
+メインの Wiki の `config.yml` に `github-repo` と `github-token` を書くと、配る zip を GitHub のリリースにも上げて、プレイヤーにはそこから落としてもらいます。プラグインの側は何も変えなくて構いません。
+
+1. zip 専用のリポジトリを作ります（private がおすすめ）。空のリポジトリには上げられないので、README などのコミットを 1 つ入れておきます
+2. GitHub の Settings → Developer settings → Fine-grained tokens で、そのリポジトリだけ（Repository access）、Contents: Read and write のトークンを作ります。期限は短めにして、切れたら作り直します
+3. `github-repo: owner/packs` と `github-token: ...` を書いて、`/plugwiki reload` します
+
+- **どこに上げるか**：リリースは Wiki（ネットワーク）ごとに 1 つで、タグは `plugwiki-<host-id>` です。`host-id` は初回起動時に自動で作ります（`host-8f3a21` など）。1 つのリポジトリをほかのネットワークと使っても混ざりません
+- **名前**：`<サーバー ID>__<プラグイン名>__<ファイル名>-<SHA-1 の頭 12 文字>.zip`。どれが同じ版かは SHA-1 で決めます
+- **上げるとき**：zip が置かれると数秒後に上げます。上げている途中に中身が変わったら、終わってから最新の 1 つだけを上げ直します。新しい版を上げたら、`github-keep`（既定 2。今の版を含む）個まで残して古いものを消します
+- **確かめる**：`github-check-hours`（既定 5）時間ごとに、GitHub が最新か確かめて、違えば上げ直します。すぐ確かめるなら `/plugwiki downloads sync` です。今どちらから配っているかは `/plugwiki downloads` に出ます
+- **配り方**：プレイヤーに渡すのは、今までどおり PlugWiki の一時的な URL です。PlugWiki が署名と回数を確かめてから、GitHub の数分だけ使える URL へ転送します（private のリポジトリでも落とせます）。中身は GitHub から届くので、この Wiki の回線は使いません。回数の制限と、落とした知らせ（`onDownloaded`）も今までどおり効きます。ただし転送した時点で知らせるので、`completed` はいつも true です
+- **GitHub にまだ無いとき**：上げ終わる前や、GitHub に届かないときは、今までどおりこの Wiki から配ります。3 回続けて失敗するとログに目立つように出します
+- **http:// の Wiki では、ゲームの中のパックは転送しません**：マイクラ（Java）は `http://` から `https://` への転送をたどれないので、`public-url` が `http://` のときは、ゲームが落とすパックはこの Wiki から配ります（チャットのリンクからブラウザーで落とす人は GitHub へ送ります）。ゲームの中のパックも GitHub から配るには、Wiki を `https://` で公開してください（Cloudflare や Caddy などを前に置く）
+- **トークン**：書き込みのできるキーなので、人に見せないでください。リポジトリを public にしても動きますが、URL を知った人は誰でも何回でも落とせます
 
 ### Velocity のプラグインから使う
 
@@ -336,6 +354,8 @@ ln -s /srv/minecraft/resourcepacks plugins/PlugWiki/resourcepacks
 | DELETE | `/api/files/{ファイル名}` | 画像を削除 |
 | GET | `/dl/{サーバー ID}/{プラグイン名}/{ファイル名}.zip?t=...` | 配布している zip のダウンロード（`downloadUrl` の一時的な URL。キー不要。同じ IP・同じ zip の回数の制限あり） |
 | GET | `/api/downloads/events?server=&after=` | プレイヤー用の URL で落とされた知らせ（要キー。中継のサーバーが問い合わせる） |
+| GET | `/api/downloads/github` | GitHub の状態と、zip ごとにどこから配っているか（要キー。中継のサーバーの `/plugwiki downloads`） |
+| POST | `/api/downloads/github/sync` | GitHub を今すぐ確かめて、古いものを上げ直す（要キー。JSON `lines`） |
 | GET | `/api/downloads` | 配布している zip の一覧（要キー。JSON `server` / `name` / `url` / `sha1` / `size` / `updatedAt`） |
 | GET | `/api/admin/status` | 独立サーバーの状態（要キー。JSON `ok` / `lines`。Paper / Velocity の中の Wiki では 404） |
 | POST | `/api/admin/{reload\|restart\|update\|rollback}` | 独立サーバーの読み直し・起動し直し・更新・巻き戻し（要キー。できないときは 409 と理由） |
@@ -370,7 +390,8 @@ Windows の curl は、コマンドラインに直接書いた日本語を Shift
 | `/plugwiki`（`/wiki`） | 誰でも | Wiki の URL をクリックできる形で表示 |
 | `/plugwiki status` | `plugwiki.admin` | 起動状態とページ数 |
 | `/plugwiki remote <status\|reload\|restart\|update\|rollback>` | `plugwiki.admin` | メインの Wiki が独立サーバーなら、その状態を見る・読み直す・起動し直す・最新のリリースに替える・1 つ前に戻す（「マイクラから管理する」） |
-| `/plugwiki downloads` | `plugwiki.admin` | 配っている zip（サーバーとプラグインごとに、名前・大きさ・SHA-1・更新日時）と、どこから配っているか。同じ server-id のサーバーが 2 つあれば知らせる。クリックでダウンロードできる |
+| `/plugwiki downloads` | `plugwiki.admin` | 配っている zip（サーバーとプラグインごとに、名前・大きさ・SHA-1・更新日時）と、どこから配っているか（GitHub かこの Wiki か）。同じ server-id のサーバーが 2 つあれば知らせる。クリックでダウンロードできる |
+| `/plugwiki downloads sync` | `plugwiki.admin` | GitHub が最新か今すぐ確かめて、古いものを上げ直す（「GitHub から配る」） |
 | `/plugwiki reload` | `plugwiki.admin` | config.yml を読み直して再起動 |
 | `/plugwiki edit`（`/plugwiki image` も同じ） | `plugwiki.edit`（初期値: 全員） | Web で編集できるようにするリンクを出す。開いたブラウザーでは 7 日間、保存がそのまま自分の名前で反映され、画像もコピー＆ペーストで貼れる |
 | `/plugwiki image <名前> <URL>` | `plugwiki.edit`（初期値: 全員） | URL の画像を一時置き場に入れる（編集画面の「画像を貼る」で選べる） |

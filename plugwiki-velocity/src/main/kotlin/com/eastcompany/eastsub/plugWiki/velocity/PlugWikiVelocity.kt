@@ -94,8 +94,8 @@ class PlugWikiVelocity @Inject constructor(
     }
 
     /** /vwiki downloads：中継モードは通信するので、別スレッドで実行する */
-    fun downloadReport(done: (List<com.eastcompany.eastsub.plugWiki.core.PlugWikiNode.ReportLine>) -> Unit) {
-        proxy.scheduler.buildTask(this, Runnable { done(wiki.downloadReport()) }).schedule()
+    fun downloadReport(sync: Boolean, done: (List<com.eastcompany.eastsub.plugWiki.core.PlugWikiNode.ReportLine>) -> Unit) {
+        proxy.scheduler.buildTask(this, Runnable { done(wiki.downloadReport(sync)) }).schedule()
     }
 
     /** /vwiki remote：メインの Wiki（独立サーバー）と通信するので、別スレッドで */
@@ -163,9 +163,22 @@ class PlugWikiVelocity @Inject constructor(
             saveValue("server-id", serverId)
             logger.info("このプロキシの ID を「{}」にして config.yml に保存しました（proxy などに変えても構いません）", serverId)
         }
+        // この Wiki（ネットワーク）の ID。メインの Wiki だけが使う（GitHub に上げる zip をネットワークごとに分ける）
+        var hostId = str("host-id")
+        if (mode == WikiConfig.Mode.SERVER && !WikiConfig.validHostId(hostId)) {
+            if (hostId.isNotEmpty()) logger.warn("host-id「{}」は使えないので、作り直します（{}）", hostId, WikiConfig.HOST_ID_RULE)
+            hostId = WikiConfig.newId("host")
+            saveValue("host-id", hostId)
+            logger.info("この Wiki の ID を「{}」にして config.yml に保存しました", hostId)
+        }
         return WikiConfig(
             mode = mode,
             serverId = serverId,
+            hostId = hostId.ifEmpty { "main" },
+            githubRepo = str("github-repo"),
+            githubToken = str("github-token"),
+            githubKeep = int("github-keep", 2),
+            githubCheckHours = long("github-check-hours", 5),
             relayUrl = str("relay-url"),
             relayRetrySeconds = long("relay-retry-seconds", 30),
             pagesDir = dataDir.resolve(str("pages-dir", "pages")),

@@ -89,6 +89,7 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
             log.error("Web サーバーを起動できませんでした（{}:{}）。ポートが使用中でないか確認してください。" +
                 "ほかのサーバーが Wiki を置いているなら、このサーバーは mode: relay にします。それまで zip は配りません", config.host, config.port, e)
         }
+        github = newGitHub(config)?.also { it.start() }
         if (config.atwikiMenuUrl.isNotBlank()) {
             menuSync = AtwikiMenuSync(config.atwikiMenuUrl, config.atwikiMenuIntervalMinutes, store, log).also { it.start() }
         }
@@ -96,6 +97,8 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
 
     @Synchronized
     fun stop() {
+        github?.stop()
+        github = null
         menuSync?.stop()
         menuSync = null
         textures?.stop()
@@ -215,21 +218,22 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
         require(DownloadStore.validApiName(name)) { DownloadStore.NAME_RULE + ": " + name }
         checkServing()
         noteServer(config.serverId, instanceId)
-        return java.nio.file.Files.newInputStream(file).use { info(downloads.put(config.serverId + "/" + name, it)) }
+        val full = config.serverId + "/" + name
+        return java.nio.file.Files.newInputStream(file).use { info(downloads.put(full, it)) }.also { github?.changed(full) }
     }
 
     /** HTTP で届いた zip を置く（中継モードのサーバーから。[fullName] は `サーバー ID/プラグイン名/ファイル名.zip`） */
     internal fun putDownloadFrom(fullName: String, input: java.io.InputStream, instance: String?): com.eastcompany.eastsub.plugWiki.api.DownloadInfo {
         require(DownloadStore.validName(fullName)) { DownloadStore.NAME_RULE + ": " + fullName }
         if (instance != null) noteServer(fullName.substringBefore('/'), instance)
-        return info(downloads.put(fullName, input))
+        return info(downloads.put(fullName, input)).also { github?.changed(fullName) }
     }
 
     override fun getDownload(name: String): com.eastcompany.eastsub.plugWiki.api.DownloadInfo? =
         if (DownloadStore.validApiName(name) && !webFailed) downloads.get(config.serverId + "/" + name)?.let(::info) else null
 
     override fun deleteDownload(name: String): Boolean =
-        DownloadStore.validApiName(name) && downloads.delete(config.serverId + "/" + name)
+        DownloadStore.validApiName(name) && deleteDownloadFull(config.serverId + "/" + name)
 
     override fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration): String? = downloadUrl(name, maxUses, validFor, null)
 
@@ -275,7 +279,49 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
     }
 
     /** `サーバー ID/プラグイン名/ファイル名.zip` で消す（中継モードのサーバーから） */
-    internal fun deleteDownloadFull(fullName: String): Boolean = downloads.delete(fullName)
+    internal fun deleteDownloadFull(fullName: String): Boolean = downloads.delete(fullName).also { if (it) github?.deleted(fullName) }
+
+    // ---- GitHub に上げて、そこから配る ----
+
+    @Volatile
+    private var github: GitHubMirror? = null
+
+    private fun newGitHub(c: WikiConfig): GitHubMirror? {
+        if (c.githubRepo.isBlank()) return null
+        if (!WikiConfig.GITHUB_REPO.matches(c.githubRepo)) {
+            log.error("github-repo「{}」は owner/name の形で書いてください。GitHub には上げません", c.githubRepo)
+            return null
+        }
+        if (c.githubToken.isBlank()) {
+            log.error("github-token がありません。GitHub には上げません")
+            return null
+        }
+        log.info("配る zip を GitHub（{} のリリース plugwiki-{}）にも上げて、そこから配ります", c.githubRepo, c.hostId)
+        return GitHubMirror(c.githubRepo, c.githubToken, c.hostId, c.githubKeep.coerceIn(1, 20), c.githubCheckHours.coerceIn(1, 24 * 7), { downloads }, log)
+    }
+
+    /** 今の版が GitHub にあれば、プレイヤーを送る先（数分だけ使える URL）。通信するので、メインスレッドでは呼ばない */
+    internal fun githubRedirect(fullName: String, sha1: String): String? = github?.redirectUrl(fullName, sha1)
+
+    /** どこから配っているか（GitHub を使っていなければ null） */
+    internal fun githubState(fullName: String, sha1: String): GitHubMirror.State? = github?.state(fullName, sha1)
+
+    /** `/plugwiki downloads sync`。GitHub を使っていなければ、そう返す */
+    internal fun githubSync(): List<String> {
+        val g = github ?: return listOf("GitHub には上げていません（config.yml の github-repo と github-token を書くと使えます）")
+        return try {
+            g.syncNow()
+        } catch (e: Exception) {
+            listOf("GitHub を確かめられませんでした: " + (g.lastError ?: (e.cause ?: e).toString()))
+        }
+    }
+
+    /** `/plugwiki downloads` の頭に出す、GitHub の状態の 1 行（使っていなければ null） */
+    internal fun githubSummary(): String? = github?.let { g ->
+        val time = java.time.format.DateTimeFormatter.ofPattern("MM/dd HH:mm").withZone(java.time.ZoneId.systemDefault())
+        "GitHub: ${config.githubRepo} のリリース ${g.tag}" + (g.lastCheck?.let { "（${time.format(it)} に確かめました）" } ?: "") +
+            (g.lastError?.let { " ⚠ $it" } ?: "")
+    }
 
     override fun listDownloads(): List<com.eastcompany.eastsub.plugWiki.api.DownloadInfo> = downloads.list().map(::info)
 

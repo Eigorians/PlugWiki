@@ -34,11 +34,14 @@ internal object StandaloneConfig {
     }
 
     /** API キーをファイルに書き足す（作ったキーを次の起動でも使うため） */
-    fun saveApiKey(file: Path, key: String) {
+    fun saveApiKey(file: Path, key: String) = saveValue(file, "PLUGWIKI_API_KEY", key)
+
+    /** [key] の行を書き換える（無ければ書き足す） */
+    fun saveValue(file: Path, key: String, value: String) {
         val text = if (Files.exists(file)) Files.readString(file, Charsets.UTF_8) else ""
         val lines = text.lines().toMutableList()
-        val i = lines.indexOfFirst { it.trimStart().startsWith("PLUGWIKI_API_KEY") && !it.trimStart().startsWith("#") }
-        if (i >= 0) lines[i] = "PLUGWIKI_API_KEY=$key" else lines.add(lines.size - if (lines.lastOrNull()?.isEmpty() == true) 1 else 0, "PLUGWIKI_API_KEY=$key")
+        val i = lines.indexOfFirst { it.trimStart().startsWith(key) && !it.trimStart().startsWith("#") }
+        if (i >= 0) lines[i] = "$key=$value" else lines.add(lines.size - if (lines.lastOrNull()?.isEmpty() == true) 1 else 0, "$key=$value")
         Files.writeString(file, lines.joinToString("\n"), Charsets.UTF_8)
     }
 
@@ -72,6 +75,11 @@ internal object StandaloneConfig {
             downloadLimitPerMinute = i("PLUGWIKI_DOWNLOAD_LIMIT", 10),
             downloadRequireToken = s("PLUGWIKI_DOWNLOAD_REQUIRE_TOKEN")?.toBooleanStrictOrNull() ?: true,
             serverId = serverId,
+            hostId = (s("PLUGWIKI_HOST_ID") ?: "main").also { require(WikiConfig.validHostId(it)) { "PLUGWIKI_HOST_ID: " + WikiConfig.HOST_ID_RULE } },
+            githubRepo = s("PLUGWIKI_GITHUB_REPO").orEmpty(),
+            githubToken = s("PLUGWIKI_GITHUB_TOKEN").orEmpty(),
+            githubKeep = i("PLUGWIKI_GITHUB_KEEP", 2),
+            githubCheckHours = l("PLUGWIKI_GITHUB_CHECK_HOURS", 5),
         )
     }
 
@@ -98,6 +106,18 @@ internal object StandaloneConfig {
 
         # このサーバーの ID（配る zip の置き場に使う）
         #PLUGWIKI_SERVER_ID=main
+        # この Wiki（ネットワーク）の ID。空なら初回起動時に作って、ここに書き足す（GitHub に上げる zip をネットワークごとに分ける）
+        #PLUGWIKI_HOST_ID=
+
+        # 配る zip を GitHub のリリースにも上げて、そこから配る（回線を節約する）。空なら上げない
+        # リポジトリは zip 専用に作る（private がおすすめ）。コミットを 1 つ（README など）入れておくこと
+        #PLUGWIKI_GITHUB_REPO=owner/packs
+        # そのリポジトリだけに書ける fine-grained token（Contents: Read and write）。人に見せない
+        #PLUGWIKI_GITHUB_TOKEN=
+        # 1 つの zip について GitHub に残す版の数（今の版を含む）
+        #PLUGWIKI_GITHUB_KEEP=2
+        # GitHub が最新か確かめる間隔（時間）
+        #PLUGWIKI_GITHUB_CHECK_HOURS=5
 
         # アクセスの制限（1 つの IP から 1 分間に。ダウンロードは同じ zip を）
         #PLUGWIKI_RATE_LIMIT=120

@@ -1,6 +1,7 @@
 package com.eastcompany.eastsub.plugWiki.standalone
 
 import com.eastcompany.eastsub.plugWiki.core.PlugWikiCore
+import com.eastcompany.eastsub.plugWiki.core.WikiConfig
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
@@ -31,6 +32,14 @@ fun main() {
             log.info("API キーを作って {} に書きました（中継のサーバーの config.yml の api-key に同じものを書いてください）", file.toAbsolutePath())
             values = StandaloneConfig.values(env, file)
         }
+    }
+
+    // この Wiki（ネットワーク）の ID。無ければ作って書き足す
+    if (values["PLUGWIKI_HOST_ID"].isNullOrBlank()) {
+        val id = WikiConfig.newId("host")
+        StandaloneConfig.saveValue(file, "PLUGWIKI_HOST_ID", id)
+        log.info("この Wiki の ID を「{}」にして {} に書きました", id, file.toAbsolutePath())
+        values = StandaloneConfig.values(env, file)
     }
 
     val config = try {

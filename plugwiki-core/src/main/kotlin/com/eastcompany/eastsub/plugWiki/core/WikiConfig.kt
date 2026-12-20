@@ -58,6 +58,19 @@ data class WikiConfig(
     val downloadRequireToken: Boolean = true,
     /** このサーバーの ID。配る zip の置き場（`サーバー ID/プラグイン名/…`）に使い、どのサーバーが送ったかを見分ける */
     val serverId: String = "main",
+    /**
+     * この Wiki（ネットワーク）の ID。メインの Wiki だけが使う。GitHub に上げる zip を、ネットワークごとのリリースに分ける
+     * （1 つのリポジトリをほかのネットワークと使っても混ざらないように）
+     */
+    val hostId: String = "main",
+    /** 配る zip を上げる GitHub のリポジトリ（owner/name。private がおすすめ）。空なら上げない */
+    val githubRepo: String = "",
+    /** そのリポジトリにだけ書ける GitHub のトークン（fine-grained token の Contents: Read and write） */
+    val githubToken: String = "",
+    /** 1 つの zip について GitHub に残す版の数（今の版を含む） */
+    val githubKeep: Int = 2,
+    /** GitHub が最新か確かめる間隔（時間） */
+    val githubCheckHours: Long = 5,
 ) {
     enum class Mode { SERVER, RELAY }
 
@@ -69,6 +82,18 @@ data class WikiConfig(
         fun validServerId(id: String): Boolean = DownloadStore.validServerId(id)
 
         const val SERVER_ID_RULE = DownloadStore.SERVER_ID_RULE
+
+        /** host-id として使えるか（server-id と同じ決まり） */
+        fun validHostId(id: String): Boolean = DownloadStore.validServerId(id)
+
+        const val HOST_ID_RULE = "host-id は英数字と . _ - で、64 文字まで（例: a-server）"
+
+        /** 新しい ID（例: host-8f3a21） */
+        fun newId(prefix: String): String =
+            prefix + "-" + java.util.HexFormat.of().formatHex(ByteArray(3).also { java.security.SecureRandom().nextBytes(it) })
+
+        /** GitHub のリポジトリの書き方（owner/name） */
+        val GITHUB_REPO = Regex("^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$")
     }
 
     val resolvedTexturesDir: Path

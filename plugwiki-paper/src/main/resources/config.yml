@@ -73,6 +73,20 @@ download-limit-per-minute: 10
 # false にすると、/dl/ の URL を知っていれば誰でも落とせる
 download-require-token: true
 
+# 配る zip を GitHub のリリースにも上げて、プレイヤーにはそこから落としてもらう（この Wiki の回線を使わない）。mode: server のときだけ
+# リポジトリは zip 専用に作る（private がおすすめ）。空のリポジトリには上げられないので、README などのコミットを 1 つ入れておく
+# 空なら上げない。例: a-server-dev/packs
+github-repo: ""
+# そのリポジトリだけに書ける fine-grained token（Repository access でそのリポジトリだけ、Contents: Read and write）。人に見せない
+github-token: ""
+# 1 つの zip について GitHub に残す版の数（今の版を含む）
+github-keep: 2
+# GitHub が最新か確かめる間隔（時間）。すぐ確かめるなら /plugwiki downloads sync
+github-check-hours: 5
+# この Wiki（ネットワーク）の ID。GitHub の中で、ネットワークごとにリリース（plugwiki-<host-id>）を分ける
+# 空なら初回起動時に自動で作る。mode: server のときだけ使う
+host-id: ""
+
 # atwiki の記事メニューを定期的に取り込んで _menu.md に書き込む（空なら取り込まない）
 # メニュー用のページ（例: https://w.atwiki.jp/xxx/pages/2.html）か、メニューが表示されている普通のページの URL
 # 有効にすると _menu.md は取り込んだ内容で上書きされる

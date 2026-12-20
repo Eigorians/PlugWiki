@@ -57,9 +57,9 @@ class PlugWikiPaper : JavaPlugin() {
     }
 
     /** /plugwiki downloads：中継モードは通信するので非同期で */
-    fun downloadReport(done: (List<com.eastcompany.eastsub.plugWiki.core.PlugWikiNode.ReportLine>) -> Unit) {
+    fun downloadReport(sync: Boolean, done: (List<com.eastcompany.eastsub.plugWiki.core.PlugWikiNode.ReportLine>) -> Unit) {
         server.scheduler.runTaskAsynchronously(this, Runnable {
-            val lines = wiki.downloadReport()
+            val lines = wiki.downloadReport(sync)
             server.scheduler.runTask(this, Runnable { done(lines) })
         })
     }
@@ -127,9 +127,23 @@ class PlugWikiPaper : JavaPlugin() {
             saveConfig()
             logger.info("このサーバーの ID を「$serverId」にして config.yml に保存しました（lobby などに変えても構いません）")
         }
+        // この Wiki（ネットワーク）の ID。メインの Wiki だけが使う（GitHub に上げる zip をネットワークごとに分ける）
+        var hostId = c.getString("host-id").orEmpty().trim()
+        if (mode == WikiConfig.Mode.SERVER && !WikiConfig.validHostId(hostId)) {
+            if (hostId.isNotEmpty()) logger.warning("host-id「$hostId」は使えないので、作り直します（${WikiConfig.HOST_ID_RULE}）")
+            hostId = WikiConfig.newId("host")
+            c.set("host-id", hostId)
+            saveConfig()
+            logger.info("この Wiki の ID を「$hostId」にして config.yml に保存しました")
+        }
         return WikiConfig(
             mode = mode,
             serverId = serverId,
+            hostId = hostId.ifEmpty { "main" },
+            githubRepo = c.getString("github-repo").orEmpty().trim(),
+            githubToken = c.getString("github-token").orEmpty().trim(),
+            githubKeep = c.getInt("github-keep", 2),
+            githubCheckHours = c.getLong("github-check-hours", 5),
             relayUrl = c.getString("relay-url").orEmpty().trim(),
             relayRetrySeconds = c.getLong("relay-retry-seconds", 30),
             pagesDir = dataFolder.toPath().resolve(c.getString("pages-dir", "pages")!!),

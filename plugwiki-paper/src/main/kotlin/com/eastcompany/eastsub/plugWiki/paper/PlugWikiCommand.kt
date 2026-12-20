@@ -42,7 +42,9 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
 
             "downloads" -> {
                 if (!sender.hasPermission(ADMIN)) return noPermission(source)
-                plugin.downloadReport { lines ->
+                val sync = args.getOrNull(1).equals("sync", true)
+                if (sync) sender.sendMessage(Component.text("GitHub を確かめています…", NamedTextColor.GRAY))
+                plugin.downloadReport(sync) { lines ->
                     lines.forEachIndexed { i, l ->
                         var msg = Component.text(l.text, if (!l.ok) NamedTextColor.RED else if (i == 0) NamedTextColor.GREEN else NamedTextColor.GRAY)
                         l.url?.let { u -> msg = msg.append(Component.text(" [ダウンロード]", NamedTextColor.AQUA).clickEvent(ClickEvent.openUrl(u))) }
@@ -131,7 +133,7 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
                 }
             }
 
-            else -> sender.sendMessage(Component.text("使い方: /plugwiki [edit|image <名前> <URL>|status|downloads|reload|remote <status|reload|restart|update|rollback>|revert <プレイヤー>|logout <プレイヤー>]", NamedTextColor.RED))
+            else -> sender.sendMessage(Component.text("使い方: /plugwiki [edit|image <名前> <URL>|status|downloads [sync]|reload|remote <status|reload|restart|update|rollback>|revert <プレイヤー>|logout <プレイヤー>]", NamedTextColor.RED))
         }
     }
 
@@ -151,6 +153,9 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
     }
 
     override fun suggest(source: CommandSourceStack, args: Array<String>): Collection<String> {
+        if (args.size == 2 && args[0].equals("downloads", true) && source.sender.hasPermission(ADMIN)) {
+            return listOf("sync").filter { it.startsWith(args[1].lowercase()) }
+        }
         if (args.size == 2 && args[0].equals("remote", true) && source.sender.hasPermission(ADMIN)) {
             return com.eastcompany.eastsub.plugWiki.core.RemoteAdmin.ACTIONS.filter { it.startsWith(args[1].lowercase()) }
         }

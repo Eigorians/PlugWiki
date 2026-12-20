@@ -31,7 +31,7 @@ class DownloadTest {
     private fun zip(text: String): ByteArray {
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { z ->
-            z.putNextEntry(ZipEntry("pack.mcmeta"))
+            z.putNextEntry(ZipEntry("pack.mcmeta").apply { time = 0 })
             z.write(text.toByteArray())
             z.closeEntry()
         }
@@ -218,16 +218,16 @@ class DownloadTest {
             val info = main.putDownload("Test/pack.zip", zipFile("v1"))
             lobby.putDownload("Test/pack.zip", zipFile("lobby"))
             val lines = main.downloadReport().map { it.text }
-            assertEquals("配っている zip: 2 個。どれも このサーバー から配っています（GitHub にはまだ上げていません）", lines[0])
-            assertEquals("サーバー main（このサーバー）", lines[1], "自分のサーバーを先に")
-            assertEquals("  [Test]", lines[2])
-            assertTrue(lines[3].startsWith("    pack.zip  ${info.size}B  SHA-1 ${info.sha1.take(12)}  "), lines[3])
-            assertTrue(main.downloadReport()[3].url!!.contains("&t="), "管理者のリンクは一時的な URL")
-            assertEquals("サーバー lobby", lines[4])
+            assertEquals("配っている zip: 2 個（置き場は このサーバー）", lines[0])
+            assertEquals("サーバー main（このサーバー）", lines[2], "自分のサーバーを先に")
+            assertEquals("  [Test]", lines[3])
+            assertTrue(lines[4].startsWith("    pack.zip  ${info.size}B  SHA-1 ${info.sha1.take(12)}  "), lines[4])
+            assertTrue(main.downloadReport()[4].url!!.contains("&t="), "管理者のリンクは一時的な URL")
+            assertEquals("サーバー lobby", lines[5])
             // 中継モードでは、メインの Wiki に問い合わせる
             val r = lobby.downloadReport().map { it.text }
             assertTrue(r[0].contains("メインの Wiki（http://127.0.0.1:$port）"), r[0])
-            assertEquals("サーバー lobby（このサーバー）", r[1])
+            assertEquals("サーバー lobby（このサーバー）", r[2])
         } finally {
             lobby.stop(); main.stop()
         }

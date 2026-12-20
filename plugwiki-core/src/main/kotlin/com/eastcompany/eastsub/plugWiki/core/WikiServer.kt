@@ -352,6 +352,17 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
             // 同じ IP が同じ zip を続けて落とすのを止める（ほかの zip は別に数える）
             if (!downloadLimit.tryAcquire(call.clientIp() + "|" + name)) return@get call.respondTooMany()
             val entry = wiki.downloadStore().get(name)
+            // GitHub に今の版があれば、そこへ送る（この Wiki の回線を使わない）。
+            // ただし Wiki が http:// のときは、マイクラ（Java の HttpURLConnection）は https:// への転送をたどれないので、ここから配る
+            if (entry != null && !(wiki.config.baseUrl.startsWith("http://") && call.fromMinecraft())) {
+                val to = withContext(Dispatchers.IO) { wiki.githubRedirect(name, entry.sha1) }
+                if (to != null) {
+                    // 転送した時点で「落とした」と知らせる（最後まで落とせたかは、GitHub からはわからない）
+                    player?.let { wiki.recordDownload(name, it, entry.sha1, true, entry.size) }
+                    call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+                    return@get call.respondRedirect(to, permanent = false)
+                }
+            }
             entry?.let { call.response.headers.append(HttpHeaders.ETag, "\"${it.sha1}\"") }
             call.response.headers.append(HttpHeaders.ContentDisposition, "attachment; filename=\"${name.substringAfterLast('/')}\"")
             call.response.headers.append(HttpHeaders.CacheControl, "no-cache")
@@ -399,6 +410,26 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
                     })
                 }
                 call.respondText(json.toString(), ContentType.Application.Json)
+            }
+            // 中継モードのサーバーの /plugwiki downloads：GitHub の状態
+            get("github") {
+                if (!call.authorized(wiki)) return@get call.respond(HttpStatusCode.Unauthorized)
+                val json = buildJsonObject {
+                    put("summary", wiki.githubSummary())
+                    put("states", buildJsonObject {
+                        for (d in wiki.listDownloads()) {
+                            val full = d.server + "/" + d.name
+                            wiki.githubState(full, d.sha1)?.let { put(full, it.label) }
+                        }
+                    })
+                }
+                call.respondText(json.toString(), ContentType.Application.Json)
+            }
+            // 中継モードのサーバーの /plugwiki downloads sync
+            post("github/sync") {
+                if (!call.authorized(wiki)) return@post call.respond(HttpStatusCode.Unauthorized)
+                val lines = withContext(Dispatchers.IO) { wiki.githubSync() }
+                call.respondText(buildJsonObject { put("lines", buildJsonArray { lines.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }) }.toString(), ContentType.Application.Json)
             }
             get {
                 if (!call.authorized(wiki)) return@get call.respond(HttpStatusCode.Unauthorized)
@@ -653,6 +684,11 @@ private fun ApplicationCall.pagePathOrNull(): String? =
 
 /** `Authorization: Bearer <api-key>` を確認する */
 /** 回数制限で数えないもの（ページを開くと一緒にたくさん読まれる、軽いファイル） */
+/** マイクラがサーバーのリソースパックを落とすときの通信か（X-Minecraft-* のヘッダーを付けてくる） */
+private fun ApplicationCall.fromMinecraft(): Boolean =
+    request.headers.names().any { it.startsWith("X-Minecraft-", ignoreCase = true) } ||
+        request.headers[HttpHeaders.UserAgent].orEmpty().startsWith("Minecraft", ignoreCase = true)
+
 private val RATE_FREE_PREFIXES = listOf("/static/", EMOJI_PREFIX, "/files/", ImageInbox.PREFIX, "/favicon", DownloadStore.PREFIX)
 
 /** 接続してきた相手の IP（X-Forwarded-For は信じない。偽れるため） */

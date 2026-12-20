@@ -128,20 +128,31 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         return lines.map { ReportLine(it, ok = ok) }
     }
 
-    /** `/plugwiki downloads`：配っている zip と、どこから配っているか（中継モードは通信するので、メインスレッドで呼ばない） */
-    fun downloadReport(): List<ReportLine> {
+    /**
+     * `/plugwiki downloads [sync]`：配っている zip と、どこから配っているか（中継モードは通信するので、メインスレッドで呼ばない）。
+     * [sync] なら、先に GitHub が最新か確かめて、古いものを上げ直す
+     */
+    fun downloadReport(sync: Boolean = false): List<ReportLine> {
         val from = if (relay != null) "メインの Wiki（${relay!!.baseUrl}）" else "このサーバー"
+        val synced = if (!sync) emptyList() else (core?.githubSync() ?: relay?.githubSync().orEmpty()).map { ReportLine(it) }
         val list = try {
             current.listDownloads()
         } catch (e: Exception) {
-            return listOf(ReportLine("配っている zip を調べられません: $e", ok = false))
+            return synced + ReportLine("配っている zip を調べられません: $e", ok = false)
         }
+        // GitHub の状態（使っていなければ null）。名前（サーバー ID/プラグイン名/ファイル名）→ どこから配っているか
+        val github: Pair<String, Map<String, String>>? = core?.let { c ->
+            c.githubSummary()?.let { s -> s to list.associate { d -> (d.server + "/" + d.name) to (c.githubState(d.server + "/" + d.name, d.sha1)?.label ?: "") } }
+        } ?: relay?.githubInfo()
         val me = config.serverId
-        if (list.isEmpty()) return listOf(ReportLine("配っている zip はありません（$from。このサーバーの ID は $me）"))
+        if (list.isEmpty()) return synced + ReportLine("配っている zip はありません（$from。このサーバーの ID は $me）")
         val time = java.time.format.DateTimeFormatter.ofPattern("MM/dd HH:mm").withZone(java.time.ZoneId.systemDefault())
         val duplicates = core?.duplicateServerIds().orEmpty()
         return buildList {
-            add(ReportLine("配っている zip: ${list.size} 個。どれも $from から配っています（GitHub にはまだ上げていません）"))
+            addAll(synced)
+            add(ReportLine("配っている zip: ${list.size} 個（置き場は $from）"))
+            if (github == null) add(ReportLine("GitHub には上げていません。どれも置き場から配っています"))
+            else add(ReportLine(github.first, ok = !github.first.contains("⚠")))
             for ((server, ofServer) in list.groupBy { it.server }.toSortedMap(compareBy({ it != me }, { it }))) {
                 add(ReportLine("サーバー $server" + if (server == me) "（このサーバー）" else ""))
                 if (server in duplicates) {
@@ -150,7 +161,8 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
                 for ((plugin, files) in ofServer.groupBy { it.name.substringBefore('/') }) {
                     add(ReportLine("  [$plugin]"))
                     for (d in files) {
-                        add(ReportLine("    ${d.name.substringAfter('/')}  ${sizeLabel(d.size)}  SHA-1 ${d.sha1.take(12)}  ${time.format(d.updatedAt)} 更新", adminUrl(d)))
+                        val src = github?.second?.get(d.server + "/" + d.name)?.takeIf { it.isNotEmpty() }?.let { "  [$it から]" }.orEmpty()
+                        add(ReportLine("    ${d.name.substringAfter('/')}  ${sizeLabel(d.size)}  SHA-1 ${d.sha1.take(12)}  ${time.format(d.updatedAt)} 更新$src", adminUrl(d)))
                     }
                 }
             }
