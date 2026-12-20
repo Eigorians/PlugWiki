@@ -81,10 +81,13 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
         publishCommandList()
         try {
             server = WikiServer(this).also { it.start() }
+            webFailed = false
             log.info("PlugWiki を起動しました: {}/", config.baseUrl)
         } catch (e: Exception) {
             server = null
-            log.error("Web サーバーを起動できませんでした（{}:{}）。ポートが使用中でないか確認してください", config.host, config.port, e)
+            webFailed = true
+            log.error("Web サーバーを起動できませんでした（{}:{}）。ポートが使用中でないか確認してください。" +
+                "ほかのサーバーが Wiki を置いているなら、このサーバーは mode: relay にします。それまで zip は配りません", config.host, config.port, e)
         }
         if (config.atwikiMenuUrl.isNotBlank()) {
             menuSync = AtwikiMenuSync(config.atwikiMenuUrl, config.atwikiMenuIntervalMinutes, store, log).also { it.start() }
@@ -198,8 +201,19 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
     /** このプロセスの印（同じ server-id のサーバーが 2 つあるのを見つけるため。起動のたびに変わる） */
     internal val instanceId: String = java.util.UUID.randomUUID().toString()
 
+    /**
+     * Web サーバーを起動しようとして失敗した（ポートが使用中など）。そのあいだは zip を配らない
+     * （URL を渡すと、同じポートで答えている別の Wiki に行って 404 になる）
+     */
+    @Volatile
+    internal var webFailed = false
+
+    private fun checkServing() =
+        check(!webFailed) { "PlugWiki の Web サーバーが起動していないので、zip を配れません（${config.host}:${config.port} が使用中など）" }
+
     override fun putDownload(name: String, file: java.nio.file.Path): com.eastcompany.eastsub.plugWiki.api.DownloadInfo {
         require(DownloadStore.validApiName(name)) { DownloadStore.NAME_RULE + ": " + name }
+        checkServing()
         noteServer(config.serverId, instanceId)
         return java.nio.file.Files.newInputStream(file).use { info(downloads.put(config.serverId + "/" + name, it)) }
     }
@@ -212,15 +226,16 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
     }
 
     override fun getDownload(name: String): com.eastcompany.eastsub.plugWiki.api.DownloadInfo? =
-        if (DownloadStore.validApiName(name)) downloads.get(config.serverId + "/" + name)?.let(::info) else null
+        if (DownloadStore.validApiName(name) && !webFailed) downloads.get(config.serverId + "/" + name)?.let(::info) else null
 
     override fun deleteDownload(name: String): Boolean =
         DownloadStore.validApiName(name) && downloads.delete(config.serverId + "/" + name)
 
-    override fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration): String = downloadUrl(name, maxUses, validFor, null)
+    override fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration): String? = downloadUrl(name, maxUses, validFor, null)
 
-    override fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration, player: java.util.UUID?): String {
+    override fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration, player: java.util.UUID?): String? {
         require(DownloadStore.validApiName(name)) { DownloadStore.NAME_RULE + ": " + name }
+        if (webFailed) return null
         return signedDownloadUrl(config.serverId + "/" + name, maxUses, validFor, player)
     }
 
@@ -330,6 +345,10 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
      * リンクは 1 回だけ使え、すぐ切れる
      */
     fun issueEditLink(by: String): ImageResult = try {
+        // Web サーバーが無いと、リンクは同じポートで答えている別の Wiki に行って「使えません」になる
+        check(!webFailed) {
+            "Wiki の Web サーバーが起動していないので、編集のリンクを出せません（${config.host}:${config.port} が使用中など）。管理者に知らせてください"
+        }
         val token = editAccess.issue(by)
         ImageResult(
             true,

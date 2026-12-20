@@ -67,7 +67,8 @@ interface PlugWikiApi {
      *
      * ファイルを写して SHA-1 を計算し、中継モードではメインの Wiki へ送るので、メインスレッドでは呼ばない。
      * @throws IllegalArgumentException 名前が不正、zip でない、大きすぎるとき
-     * @throws IllegalStateException 中継モードで、メインの Wiki に送れなかったとき
+     * @throws IllegalStateException 中継モードで、メインの Wiki に送れなかったとき。
+     *   または、このサーバーが Wiki を置くはずなのに Web サーバーを起動できなかったとき（ポートが使用中など。配れないので、自分で配る）
      */
     fun putDownload(name: String, file: Path): DownloadInfo
 
@@ -80,14 +81,15 @@ interface PlugWikiApi {
      * @param name `プラグイン名/ファイル名.zip`（このサーバーが putDownload したもの）
      * @param maxUses 1〜100。マイクラは失敗すると取り直すことがあるので、2〜3 がよい
      * @param validFor 1 秒〜1 日
+     * @return URL。このサーバーが Wiki を置くはずなのに Web サーバーを起動できなかったときは null（落とせないので、自分で配る）
      */
-    fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration): String
+    fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration): String?
 
     /**
      * [player] に渡す一時的な URL。その人がこの URL で落とすと、[addDownloadListener] で知らせる
      * （チャットにリンクを出して、ブラウザーで落としてもらうときにも）。null なら知らせない。
      */
-    fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration, player: java.util.UUID?): String
+    fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration, player: java.util.UUID?): String?
 
     /**
      * プレイヤーに出した一時的な URL（[downloadUrl] で player を付けたもの）で zip が落とされたら、[listener] を呼ぶ（PlugWiki 1.2.3 から）。
@@ -100,7 +102,7 @@ interface PlugWikiApi {
 
     fun removeDownloadListener(listener: java.util.function.Consumer<DownloadEvent>)
 
-    /** このサーバーが配布している zip の情報（名前は `プラグイン名/ファイル名.zip`）。無ければ null。 */
+    /** このサーバーが配布している zip の情報（名前は `プラグイン名/ファイル名.zip`）。無ければ、または Web サーバーが動いていなくて配れないときは null。 */
     fun getDownload(name: String): DownloadInfo?
 
     /** このサーバーが配布している zip の配布をやめて消す。消したら true。 */

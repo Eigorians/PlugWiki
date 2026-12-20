@@ -60,8 +60,8 @@ class PlugWikiVelocity @Inject constructor(
     override fun fileUrl(path: String): String = wiki.fileUrl(path)
     override fun putDownload(name: String, file: Path) = wiki.putDownload(name, file)
     override fun getDownload(name: String) = wiki.getDownload(name)
-    override fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration): String = wiki.downloadUrl(name, maxUses, validFor)
-    override fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration, player: java.util.UUID?): String =
+    override fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration): String? = wiki.downloadUrl(name, maxUses, validFor)
+    override fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration, player: java.util.UUID?): String? =
         wiki.downloadUrl(name, maxUses, validFor, player)
     override fun addDownloadListener(listener: java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>) = wiki.addDownloadListener(listener)
     override fun removeDownloadListener(listener: java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>) = wiki.removeDownloadListener(listener)

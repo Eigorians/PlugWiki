@@ -179,8 +179,8 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     override fun fileUrl(path: String): String = current.fileUrl(path)
     override fun putDownload(name: String, file: java.nio.file.Path) = current.putDownload(name, file)
     override fun getDownload(name: String) = current.getDownload(name)
-    override fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration): String = current.downloadUrl(name, maxUses, validFor)
-    override fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration, player: java.util.UUID?): String =
+    override fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration): String? = current.downloadUrl(name, maxUses, validFor)
+    override fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration, player: java.util.UUID?): String? =
         current.downloadUrl(name, maxUses, validFor, player)
 
     override fun addDownloadListener(listener: java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>) {

@@ -118,7 +118,7 @@ class DownloadTest {
         assertEquals(HttpStatusCode.Forbidden, plain.status)
         assertTrue(plain.bodyAsText().contains("サーバーに入ったとき"))
 
-        val url = w.downloadUrl("Test/pack.zip", 2, java.time.Duration.ofMinutes(30))
+        val url = w.downloadUrl("Test/pack.zip", 2, java.time.Duration.ofMinutes(30))!!
         assertTrue(url.startsWith("https://wiki.example.com/dl/main/Test/pack.zip?v=${info.sha1.take(12)}&t="), url)
         val res = client.get(local(url))
         assertEquals(HttpStatusCode.OK, res.status)
@@ -134,7 +134,7 @@ class DownloadTest {
         val token = url.substringAfter("&t=")
         assertEquals(HttpStatusCode.Forbidden, client.get("/dl/main/Test/addon.zip?t=$token").status)
         assertEquals(HttpStatusCode.Forbidden, client.get(local(url.replace(".2.", ".9."))).status)
-        assertEquals(HttpStatusCode.Forbidden, client.get(local(w.downloadUrl("Test/pack.zip", 1, java.time.Duration.ofSeconds(1))).replace(Regex("t=\\d+"), "t=1")).status)
+        assertEquals(HttpStatusCode.Forbidden, client.get(local(w.downloadUrl("Test/pack.zip", 1, java.time.Duration.ofSeconds(1))!!).replace(Regex("t=\\d+"), "t=1")).status)
 
         assertEquals(HttpStatusCode.NotFound, client.get("/dl/main/Test/none.zip").status)
         assertEquals(HttpStatusCode.NotFound, client.get("/dl/Test/pack.zip").status, "サーバー ID の無い URL")
@@ -167,8 +167,8 @@ class DownloadTest {
         val player = java.util.UUID.randomUUID()
 
         // プレイヤーの入っていない URL では知らせない
-        assertEquals(HttpStatusCode.OK, client.get(local(w.downloadUrl("Test/pack.zip", 1, java.time.Duration.ofMinutes(5)))).status)
-        val url = w.downloadUrl("Test/pack.zip", 1, java.time.Duration.ofMinutes(5), player)
+        assertEquals(HttpStatusCode.OK, client.get(local(w.downloadUrl("Test/pack.zip", 1, java.time.Duration.ofMinutes(5))!!)).status)
+        val url = w.downloadUrl("Test/pack.zip", 1, java.time.Duration.ofMinutes(5), player)!!
         assertContentEquals(zip("v1"), client.get(local(url)).readRawBytes())
         val e = assertNotNull(got.poll(5, java.util.concurrent.TimeUnit.SECONDS))
         assertEquals("main", e.server)
@@ -181,7 +181,7 @@ class DownloadTest {
 
         // プレイヤーを書き換えると署名が合わない
         val other = java.util.UUID.randomUUID()
-        val forged = w.downloadUrl("Test/pack.zip", 1, java.time.Duration.ofMinutes(5), player).replace(player.toString(), other.toString())
+        val forged = w.downloadUrl("Test/pack.zip", 1, java.time.Duration.ofMinutes(5), player)!!.replace(player.toString(), other.toString())
         assertEquals(HttpStatusCode.Forbidden, client.get(local(forged)).status)
     }
 
@@ -319,6 +319,28 @@ class DownloadTest {
             assertEquals(setOf("lobby"), main.duplicateServerIds())
         } finally {
             a.stop(); b.stop(); main.stop()
+        }
+    }
+
+    /** Web サーバーを起動できなかった（ポートが使用中）なら、URL を配らない。そのポートで答えている別の Wiki に行って 404 になるので */
+    @Test
+    fun noUrlsWhenWebServerFailed() {
+        ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1")).use { busy ->
+            val w = wiki(port = busy.localPort)
+            w.start()
+            try {
+                assertTrue(w.webFailed)
+                val f = Files.createTempFile("pack", ".zip").also { Files.write(it, zip("a")) }
+                assertFailsWith<IllegalStateException> { w.putDownload("P/pack.zip", f) }
+                assertNull(w.downloadUrl("P/pack.zip", 3, java.time.Duration.ofMinutes(5)))
+                assertNull(w.getDownload("P/pack.zip"))
+                // 編集のリンクも出さない
+                val link = w.issueEditLink("Steve")
+                assertFalse(link.ok)
+                assertNull(link.url)
+            } finally {
+                w.stop()
+            }
         }
     }
 }
