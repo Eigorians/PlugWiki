@@ -42,16 +42,38 @@ data class WikiConfig(
     val pluginJar: Path? = null,
     /** アイテムを絵文字にするリソースパックの zip を入れるフォルダ（zip は読むだけ。フォルダは無ければ作る）。上にあるものが優先 */
     val resourcePackDirs: List<Path> = emptyList(),
+    /** 1 つの IP から 1 分間に受け付けるページの数（画像・CSS・JS と、API キー付きのプラグインからの通信は数えない）。0 で制限しない */
+    val rateLimitPerMinute: Int = 120,
+    /** 1 つの IP から 1 分間に受け付ける、編集画面のプレビューと保存の数。0 で制限しない */
+    val previewLimitPerMinute: Int = 60,
+    /** ページを描く処理を同時にいくつまで動かすか（アクセスが集中しても CPU を使い切らないように）。0 で制限しない */
+    val maxConcurrentRenders: Int = 2,
+    /** 配布する zip（putDownload）の置き場。null ならページの保存先の隣の downloads フォルダ */
+    val downloadsDir: Path? = null,
+    /** 配布する zip 1 つの上限（MB） */
+    val maxDownloadMb: Int = 100,
+    /** 1 つの IP から 1 分間に受け付ける zip のダウンロードの数。0 で制限しない */
+    val downloadLimitPerMinute: Int = 10,
+    /** このサーバーの ID。配る zip の置き場（`サーバー ID/プラグイン名/…`）に使い、どのサーバーが送ったかを見分ける */
+    val serverId: String = "main",
 ) {
     enum class Mode { SERVER, RELAY }
 
     companion object {
         /** リソースパックの zip を読むフォルダ（プラグインのフォルダの中）。設定に書いていないときに使う */
         val DEFAULT_PACK_DIRS = listOf("resourcepacks", "addon")
+
+        /** server-id として使えるか（英数字と . _ - で 64 文字まで） */
+        fun validServerId(id: String): Boolean = DownloadStore.validServerId(id)
+
+        const val SERVER_ID_RULE = DownloadStore.SERVER_ID_RULE
     }
 
     val resolvedTexturesDir: Path
         get() = texturesDir ?: pagesDir.toAbsolutePath().normalize().resolveSibling("textures")
+
+    val resolvedDownloadsDir: Path
+        get() = downloadsDir?.toAbsolutePath()?.normalize() ?: pagesDir.toAbsolutePath().normalize().resolveSibling("downloads")
 
     val resolvedFilesDir: Path
         get() = filesDir ?: pagesDir.toAbsolutePath().normalize().resolveSibling("files")

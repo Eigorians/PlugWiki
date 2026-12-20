@@ -33,7 +33,12 @@ class RelayWiki(
     private val log: Logger,
     private val retrySeconds: Long = 30,
     publicUrl: String = "",
+    /** このサーバーの ID（配る zip の置き場に付ける） */
+    val serverId: String = "relay",
 ) : PlugWikiApi {
+    /** このプロセスの印（メインが、同じ server-id のサーバーが 2 つあるのを見つけるため） */
+    private val instanceId: String = java.util.UUID.randomUUID().toString()
+
     /** ページを送る先（同じマシンなら http://localhost:8080 など、中から届く住所） */
     val baseUrl: String = baseUrl.trim().trimEnd('/')
 
@@ -226,6 +231,56 @@ class RelayWiki(
 
     override fun fileUrl(path: String): String = linkBaseUrl + PagePaths.fileUrlPath(PagePaths.require(path))
 
+    // ---- 配布する zip（URL をすぐ使えるよう、送信待ちにせずその場で送る） ----
+
+    override fun putDownload(name: String, file: java.nio.file.Path): com.eastcompany.eastsub.plugWiki.api.DownloadInfo {
+        require(DownloadStore.validApiName(name)) { DownloadStore.NAME_RULE + ": " + name }
+        val req = write("/api/downloads/$serverId/$name")
+            .header("Content-Type", "application/zip")
+            .header(INSTANCE_HEADER, instanceId)
+            .timeout(Duration.ofMinutes(10))
+            .PUT(HttpRequest.BodyPublishers.ofFile(file))
+            .build()
+        val res = try {
+            send(req)
+        } catch (e: Exception) {
+            throw IllegalStateException("メインの Wiki（$baseUrl）に zip を送れません: $e", e)
+        }
+        when (res.statusCode()) {
+            200, 201 -> return downloadInfo(Json.parseToJsonElement(res.body()).jsonObject)
+            400, 413 -> throw IllegalArgumentException("メインの Wiki に断られました: ${res.body()}")
+            401 -> throw IllegalStateException("メインの Wiki に API キーを断られました。config.yml の api-key を確認してください")
+            404 -> throw IllegalStateException("メインの Wiki の PlugWiki が古いため使えません。メインの PlugWiki を 1.2.3 以上にしてください")
+            else -> throw IllegalStateException("メインの Wiki に zip を送れません: HTTP ${res.statusCode()}")
+        }
+    }
+
+    override fun getDownload(name: String): com.eastcompany.eastsub.plugWiki.api.DownloadInfo? =
+        listDownloads().firstOrNull { it.server == serverId && it.name == name }
+
+    override fun deleteDownload(name: String): Boolean {
+        if (!DownloadStore.validApiName(name)) return false
+        val res = runCatching { send(write("/api/downloads/$serverId/$name").DELETE().build()) }.getOrNull() ?: return false
+        return res.statusCode() == 204
+    }
+
+    override fun listDownloads(): List<com.eastcompany.eastsub.plugWiki.api.DownloadInfo> {
+        val req = write("/api/downloads").GET().build()
+        val res = runCatching { send(req) }.getOrNull()?.takeIf { it.statusCode() == 200 } ?: return emptyList()
+        return Json.parseToJsonElement(res.body()).jsonArray.map { downloadInfo(it.jsonObject) }
+    }
+
+    /** メインの Wiki の応答から作る。URL はプレイヤーに見せる住所（public-url）に合わせる */
+    private fun downloadInfo(o: kotlinx.serialization.json.JsonObject): com.eastcompany.eastsub.plugWiki.api.DownloadInfo {
+        val server = o["server"]!!.jsonPrimitive.content
+        val name = o["name"]!!.jsonPrimitive.content
+        val sha1 = o["sha1"]!!.jsonPrimitive.content
+        return com.eastcompany.eastsub.plugWiki.api.DownloadInfo(
+            server, name, linkBaseUrl + DownloadStore.urlPath("$server/$name", sha1), sha1,
+            o["size"]!!.jsonPrimitive.content.toLong(), Instant.parse(o["updatedAt"]!!.jsonPrimitive.content),
+        )
+    }
+
     // ---- 送信 ----
 
     private fun enqueue(op: Op) {
@@ -319,6 +374,9 @@ class RelayWiki(
 
     internal companion object {
         const val USER_AGENT = "PlugWiki/1.0 (relay)"
+
+        /** 中継のプロセスの印を送るヘッダー */
+        const val INSTANCE_HEADER = "X-PlugWiki-Instance"
 
         /**
          * 中継から送るページが、説明ページ（resource）か自動更新（live）か（削除は plugin）。

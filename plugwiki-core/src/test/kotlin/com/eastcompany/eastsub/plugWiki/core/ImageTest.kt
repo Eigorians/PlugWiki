@@ -157,20 +157,22 @@ class ImageTest {
             assertEquals(HttpStatusCode.NotFound, client.get("/inbox/Steve/..%2F..%2Findex.json").status)
             assertEquals(HttpStatusCode.NotFound, client.get("/inbox/index.json").status)
 
-            val editor = client.get("/edit/P/x").bodyAsText()
+            val cookie = w.sessionCookie("Steve")
+            val editor = client.get("/edit/P/x") { header(HttpHeaders.Cookie, cookie) }.bodyAsText()
             assertContains(editor, "/static/editor.js")
             assertContains(editor, "id=\"image-picker\"")
             assertContains(editor, "id=\"editor-preview\"")
             assertEquals(HttpStatusCode.OK, client.get("/static/editor.js").status)
 
-            val preview = client.submitForm("/api/preview", parameters { append("text", "# 題\n![赤|120](/inbox/Steve/%E8%B5%A4.png)\n<b>x</b>") }).bodyAsText()
+            val preview = client.submitForm("/api/preview", parameters { append("text", "# 題\n![赤|120](/inbox/Steve/%E8%B5%A4.png)\n<b>x</b>") }) {
+                header(HttpHeaders.Cookie, cookie)
+            }.bodyAsText()
             assertContains(preview, "<h1 class=\"page-name\">題</h1>")
             assertContains(preview, "data-img=\"0\"")
             assertContains(preview, "width:120px")
             assertFalse(preview.contains("<b>x</b>"))
 
             // 置き場に無い画像を使った本文は保存させない
-            val cookie = w.sessionCookie("Steve")
             val bad = client.submitForm("/edit/P/x", parameters {
                 append("base", "new"); append("text", "# x\n![x](/inbox/Steve/%E7%84%A1.png)")
             }) { header(HttpHeaders.Cookie, cookie) }.bodyAsText()

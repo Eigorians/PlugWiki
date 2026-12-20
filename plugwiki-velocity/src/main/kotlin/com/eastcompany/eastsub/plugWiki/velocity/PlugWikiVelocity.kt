@@ -58,6 +58,10 @@ class PlugWikiVelocity @Inject constructor(
     override fun deleteFile(path: String): Boolean = wiki.deleteFile(path)
     override fun listFiles(): List<String> = wiki.listFiles()
     override fun fileUrl(path: String): String = wiki.fileUrl(path)
+    override fun putDownload(name: String, file: Path) = wiki.putDownload(name, file)
+    override fun getDownload(name: String) = wiki.getDownload(name)
+    override fun deleteDownload(name: String): Boolean = wiki.deleteDownload(name)
+    override fun listDownloads() = wiki.listDownloads()
 
     @Subscribe
     fun onShutdown(event: ProxyShutdownEvent) {
@@ -82,6 +86,11 @@ class PlugWikiVelocity @Inject constructor(
             if (result.ok) logger.info("{} が {} の Wiki の編集の許可をやめました: {}", by, player, result.message)
             done(result)
         }).schedule()
+    }
+
+    /** /vwiki downloads：中継モードは通信するので、別スレッドで実行する */
+    fun downloadReport(done: (List<com.eastcompany.eastsub.plugWiki.core.PlugWikiNode.ReportLine>) -> Unit) {
+        proxy.scheduler.buildTask(this, Runnable { done(wiki.downloadReport()) }).schedule()
     }
 
     /** /vwiki revert：ページを読み書きするので、別スレッドで実行する */
@@ -136,8 +145,17 @@ class PlugWikiVelocity @Inject constructor(
             saveApiKey(apiKey)
             logger.info("API キーを作成して config.yml に保存しました")
         }
+        // このサーバーの ID（配る zip の置き場に付けて、どのサーバーが送ったかを見分ける）。無ければ作って保存する
+        var serverId = str("server-id")
+        if (!WikiConfig.validServerId(serverId)) {
+            if (serverId.isNotEmpty()) logger.warn("server-id「{}」は使えないので、作り直します（{}）", serverId, WikiConfig.SERVER_ID_RULE)
+            serverId = "proxy-" + java.util.HexFormat.of().formatHex(ByteArray(3).also { SecureRandom().nextBytes(it) })
+            saveValue("server-id", serverId)
+            logger.info("このプロキシの ID を「{}」にして config.yml に保存しました（proxy などに変えても構いません）", serverId)
+        }
         return WikiConfig(
             mode = mode,
+            serverId = serverId,
             relayUrl = str("relay-url"),
             relayRetrySeconds = long("relay-retry-seconds", 30),
             pagesDir = dataDir.resolve(str("pages-dir", "pages")),
@@ -163,14 +181,23 @@ class PlugWikiVelocity @Inject constructor(
             recentCount = int("recent-count", 10),
             atwikiMenuUrl = str("atwiki-menu-url"),
             atwikiMenuIntervalMinutes = long("atwiki-menu-interval-minutes", 5),
+            rateLimitPerMinute = int("rate-limit-per-minute", 120),
+            previewLimitPerMinute = int("preview-limit-per-minute", 60),
+            maxConcurrentRenders = int("max-concurrent-renders", 2),
+            downloadsDir = dataDir.resolve(str("downloads-dir", "downloads")),
+            maxDownloadMb = int("max-download-size-mb", 100),
+            downloadLimitPerMinute = int("download-limit-per-minute", 10),
         )
     }
 
     /** コメントを残したまま api-key の行だけ書き換える */
-    private fun saveApiKey(key: String) {
+    private fun saveApiKey(key: String) = saveValue("api-key", key)
+
+    /** コメントを残したまま、[key] の行だけ書き換える（無ければ最後に足す） */
+    private fun saveValue(key: String, value: String) {
         val lines = Files.readAllLines(configFile)
-        val i = lines.indexOfFirst { it.startsWith("api-key:") }
-        if (i >= 0) lines[i] = "api-key: \"$key\"" else lines += "api-key: \"$key\""
+        val i = lines.indexOfFirst { it.startsWith("$key:") }
+        if (i >= 0) lines[i] = "$key: \"$value\"" else lines += "$key: \"$value\""
         Files.write(configFile, lines)
     }
 

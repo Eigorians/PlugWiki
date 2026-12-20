@@ -39,6 +39,17 @@ class PlugWikiCommand(private val plugin: PlugWikiVelocity) : SimpleCommand {
                 sender.sendMessage(Component.text("PlugWiki: " + plugin.wiki.statusLine(), NamedTextColor.GREEN))
             }
 
+            "downloads" -> {
+                if (!sender.hasPermission(ADMIN)) return sender.sendMessage(NO_PERMISSION)
+                plugin.downloadReport { lines ->
+                    lines.forEachIndexed { i, l ->
+                        var msg = Component.text(l.text, if (!l.ok) NamedTextColor.RED else if (i == 0) NamedTextColor.GREEN else NamedTextColor.GRAY)
+                        l.url?.let { u -> msg = msg.append(Component.text(" [ダウンロード]", NamedTextColor.AQUA).clickEvent(ClickEvent.openUrl(u))) }
+                        sender.sendMessage(msg)
+                    }
+                }
+            }
+
             "reload" -> {
                 if (!sender.hasPermission(ADMIN)) return sender.sendMessage(NO_PERMISSION)
                 sender.sendMessage(Component.text("PlugWiki を再読み込みしています…", NamedTextColor.GRAY))
@@ -112,7 +123,7 @@ class PlugWikiCommand(private val plugin: PlugWikiVelocity) : SimpleCommand {
                 }
             }
 
-            else -> sender.sendMessage(Component.text("使い方: /vwiki [edit|image <名前> <URL>|status|reload|revert <プレイヤー>|logout <プレイヤー>]", NamedTextColor.RED))
+            else -> sender.sendMessage(Component.text("使い方: /vwiki [edit|image <名前> <URL>|status|downloads|reload|revert <プレイヤー>|logout <プレイヤー>]", NamedTextColor.RED))
         }
     }
 
@@ -139,7 +150,7 @@ class PlugWikiCommand(private val plugin: PlugWikiVelocity) : SimpleCommand {
         val prefix = args.firstOrNull().orEmpty().lowercase()
         val src = invocation.source()
         val subs = buildList {
-            if (src.hasPermission(ADMIN)) addAll(listOf("status", "reload", "revert", "logout"))
+            if (src.hasPermission(ADMIN)) addAll(listOf("status", "downloads", "reload", "revert", "logout"))
             // Velocity には default: true の仕組みが無いので、権限の設定が無い人（UNDEFINED）も使える
             if (src.getPermissionValue(EDIT) != com.velocitypowered.api.permission.Tristate.FALSE) addAll(listOf("edit", "image"))
         }

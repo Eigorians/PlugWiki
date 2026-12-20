@@ -26,7 +26,7 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
 
     private fun create(c: WikiConfig): PlugWikiApi = when (c.mode) {
         WikiConfig.Mode.SERVER -> PlugWikiCore(c, log)
-        WikiConfig.Mode.RELAY -> RelayWiki(c.relayUrl, c.apiKey, log, c.relayRetrySeconds, c.publicUrl)
+        WikiConfig.Mode.RELAY -> RelayWiki(c.relayUrl, c.apiKey, log, c.relayRetrySeconds, c.publicUrl, c.serverId)
     }
 
     @Synchronized
@@ -106,6 +106,44 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         else -> PlugWikiCore.ImageResult(false, "許可をやめられません")
     }
 
+    /** `/plugwiki downloads` の 1 行（[url] があればクリックで開ける） */
+    data class ReportLine(val text: String, val url: String? = null, val ok: Boolean = true)
+
+    /** `/plugwiki downloads`：配っている zip と、どこから配っているか（中継モードは通信するので、メインスレッドで呼ばない） */
+    fun downloadReport(): List<ReportLine> {
+        val from = if (relay != null) "メインの Wiki（${relay!!.baseUrl}）" else "このサーバー"
+        val list = try {
+            current.listDownloads()
+        } catch (e: Exception) {
+            return listOf(ReportLine("配っている zip を調べられません: $e", ok = false))
+        }
+        val me = config.serverId
+        if (list.isEmpty()) return listOf(ReportLine("配っている zip はありません（$from。このサーバーの ID は $me）"))
+        val time = java.time.format.DateTimeFormatter.ofPattern("MM/dd HH:mm").withZone(java.time.ZoneId.systemDefault())
+        val duplicates = core?.duplicateServerIds().orEmpty()
+        return buildList {
+            add(ReportLine("配っている zip: ${list.size} 個。どれも $from から配っています（GitHub にはまだ上げていません）"))
+            for ((server, ofServer) in list.groupBy { it.server }.toSortedMap(compareBy({ it != me }, { it }))) {
+                add(ReportLine("サーバー $server" + if (server == me) "（このサーバー）" else ""))
+                if (server in duplicates) {
+                    add(ReportLine("  ⚠ この ID のサーバーが 2 つあります。zip が上書きし合うので、片方の server-id を変えてください", ok = false))
+                }
+                for ((plugin, files) in ofServer.groupBy { it.name.substringBefore('/') }) {
+                    add(ReportLine("  [$plugin]"))
+                    for (d in files) {
+                        add(ReportLine("    ${d.name.substringAfter('/')}  ${sizeLabel(d.size)}  SHA-1 ${d.sha1.take(12)}  ${time.format(d.updatedAt)} 更新", d.url))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun sizeLabel(bytes: Long): String = when {
+        bytes >= 1024 * 1024 -> "%.1fMB".format(bytes / 1024.0 / 1024.0)
+        bytes >= 1024 -> "%.1fKB".format(bytes / 1024.0)
+        else -> "${bytes}B"
+    }
+
     /** `/plugwiki image <名前> <URL>`：画像を一時置き場に入れる（通信するので、メインスレッドで呼ばない） */
     fun addImage(name: String, url: String, by: String): PlugWikiCore.ImageResult = when (val w = current) {
         is PlugWikiCore -> w.addImage(name, url, by)
@@ -120,6 +158,10 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     override fun deleteFile(path: String): Boolean = current.deleteFile(path)
     override fun listFiles(): List<String> = current.listFiles()
     override fun fileUrl(path: String): String = current.fileUrl(path)
+    override fun putDownload(name: String, file: java.nio.file.Path) = current.putDownload(name, file)
+    override fun getDownload(name: String) = current.getDownload(name)
+    override fun deleteDownload(name: String): Boolean = current.deleteDownload(name)
+    override fun listDownloads() = current.listDownloads()
 
     companion object {
         /**

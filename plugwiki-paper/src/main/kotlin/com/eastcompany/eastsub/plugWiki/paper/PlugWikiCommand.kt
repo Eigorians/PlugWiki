@@ -10,6 +10,7 @@ import net.kyori.adventure.text.format.TextDecoration
 /**
  * /plugwiki          … Wiki の URL を表示（誰でも）
  * /plugwiki status   … 起動状態とページ数（plugwiki.admin）
+ * /plugwiki downloads … 配っている zip（putDownload で置かれたもの）と、どこから配っているか（plugwiki.admin）
  * /plugwiki reload   … config.yml を読み直して再起動（plugwiki.admin）
  * /plugwiki edit    … Web で編集できるようにするリンクを出す。開いたブラウザーで、保存がそのまま自分の名前で反映される（plugwiki.edit）
  * /plugwiki revert <プレイヤー> [時間] [confirm] … その人が Web で書いた編集をまとめて戻す（plugwiki.admin。confirm なしは確認だけ）
@@ -36,6 +37,17 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
             "status" -> {
                 if (!sender.hasPermission(ADMIN)) return noPermission(source)
                 sender.sendMessage(Component.text("PlugWiki: " + plugin.wiki.statusLine(), NamedTextColor.GREEN))
+            }
+
+            "downloads" -> {
+                if (!sender.hasPermission(ADMIN)) return noPermission(source)
+                plugin.downloadReport { lines ->
+                    lines.forEachIndexed { i, l ->
+                        var msg = Component.text(l.text, if (!l.ok) NamedTextColor.RED else if (i == 0) NamedTextColor.GREEN else NamedTextColor.GRAY)
+                        l.url?.let { u -> msg = msg.append(Component.text(" [ダウンロード]", NamedTextColor.AQUA).clickEvent(ClickEvent.openUrl(u))) }
+                        sender.sendMessage(msg)
+                    }
+                }
             }
 
             "reload" -> {
@@ -109,7 +121,7 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
                 }
             }
 
-            else -> sender.sendMessage(Component.text("使い方: /plugwiki [edit|image <名前> <URL>|status|reload|revert <プレイヤー>|logout <プレイヤー>]", NamedTextColor.RED))
+            else -> sender.sendMessage(Component.text("使い方: /plugwiki [edit|image <名前> <URL>|status|downloads|reload|revert <プレイヤー>|logout <プレイヤー>]", NamedTextColor.RED))
         }
     }
 
@@ -133,7 +145,7 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
         val prefix = args.firstOrNull().orEmpty().lowercase()
         val subs = buildList {
             if (source.sender.hasPermission(EDIT)) addAll(listOf("edit", "image"))
-            if (source.sender.hasPermission(ADMIN)) addAll(listOf("status", "reload", "revert", "logout"))
+            if (source.sender.hasPermission(ADMIN)) addAll(listOf("status", "downloads", "reload", "revert", "logout"))
         }
         return subs.filter { it.startsWith(prefix) }
     }

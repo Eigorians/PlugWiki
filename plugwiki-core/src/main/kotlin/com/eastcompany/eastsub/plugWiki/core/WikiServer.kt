@@ -7,6 +7,10 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.withCharset
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCallPipeline
+import io.ktor.server.request.path
+import io.ktor.server.request.receiveChannel
+import io.ktor.utils.io.jvm.javaio.toInputStream
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
@@ -61,6 +65,20 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
     val css = DefaultPages.css()
     val editorJs = DefaultPages.static("editor.js")
     val inventoryJs = DefaultPages.static("inventory.js")
+    val pageLimit = RateLimiter(wiki.config.rateLimitPerMinute)
+    val previewLimit = RateLimiter(wiki.config.previewLimitPerMinute)
+    val downloadLimit = RateLimiter(wiki.config.downloadLimitPerMinute)
+
+    // IP ごとの回数制限。画像・CSS・JS と、API キー付きのプラグインからの通信は数えない
+    intercept(ApplicationCallPipeline.Plugins) {
+        val c = context
+        val path = c.request.path()
+        if (RATE_FREE_PREFIXES.any { path.startsWith(it) } || c.authorized(wiki)) return@intercept
+        if (!pageLimit.tryAcquire(c.clientIp())) {
+            c.respondTooMany()
+            finish()
+        }
+    }
 
     routing {
         get("/") { call.respondPage(wiki, PagePaths.INDEX) }
@@ -78,6 +96,10 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
         // ---- 編集（ゲーム内の /plugwiki edit のリンクで許可を受けたブラウザーだけが保存できる） ----
         get("/edit/{path...}") {
             val path = call.pagePathOrNull() ?: return@get call.respond(HttpStatusCode.BadRequest, "不正なページ名です")
+            // 編集画面は、ゲーム内の /wiki edit のリンクで許可を受けたブラウザーにだけ見せる
+            if (wiki.notEditableReason(path) == null && call.editSession(wiki) == null) {
+                return@get call.respondEditor(wiki, path, loginOnly = true)
+            }
             // 編集記録の「この版に戻す」から来たら、その版の本文を入れて開く
             val rev = call.request.queryParameters["rev"]
             if (rev != null) {
@@ -91,6 +113,7 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
         }
 
         post("/edit/{path...}") {
+            if (!previewLimit.tryAcquire(call.clientIp())) return@post call.respondTooMany()
             val path = call.pagePathOrNull() ?: return@post call.respond(HttpStatusCode.BadRequest, "不正なページ名です")
             if (wiki.notEditableReason(path) != null) return@post call.respondEditor(wiki, path)
             if ((call.request.contentLength() ?: 0) > MAX_BODY_BYTES * 2) return@post call.respond(HttpStatusCode.PayloadTooLarge)
@@ -299,13 +322,60 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
             call.respondText(json.toString(), ContentType.Application.Json)
         }
 
+        // ---- 配布する zip ----
+
+        // ダウンロード（IP ごとに回数を制限する。回線を埋められないように）
+        get("${DownloadStore.PREFIX}{name...}") {
+            val name = call.parameters.getAll("name").orEmpty().joinToString("/")
+            val file = wiki.downloadStore().file(name) ?: return@get call.respond(HttpStatusCode.NotFound)
+            if (!downloadLimit.tryAcquire(call.clientIp())) return@get call.respondTooMany()
+            wiki.downloadStore().get(name)?.let { call.response.headers.append(HttpHeaders.ETag, "\"${it.sha1}\"") }
+            call.response.headers.append(HttpHeaders.ContentDisposition, "attachment; filename=\"${name.substringAfterLast('/')}\"")
+            call.response.headers.append(HttpHeaders.CacheControl, "no-cache")
+            call.respond(io.ktor.server.http.content.LocalPathContent(file, ContentType.Application.Zip))
+        }
+
+        // 中継モードのサーバーから、プラグインの zip を受け取る
+        route("/api/downloads") {
+            get {
+                if (!call.authorized(wiki)) return@get call.respond(HttpStatusCode.Unauthorized)
+                val json = buildJsonArray { wiki.listDownloads().forEach { add(downloadJson(it)) } }
+                call.respondText(json.toString(), ContentType.Application.Json)
+            }
+            put("{name...}") {
+                if (!call.authorized(wiki)) return@put call.respond(HttpStatusCode.Unauthorized)
+                val name = call.parameters.getAll("name").orEmpty().joinToString("/")
+                if (!DownloadStore.validName(name)) return@put call.respond(HttpStatusCode.BadRequest, DownloadStore.NAME_RULE + "（URL は /api/downloads/<サーバー ID>/<プラグイン名>/<ファイル名>.zip）")
+                val max = wiki.config.maxDownloadMb.toLong() * 1024 * 1024
+                if ((call.request.contentLength() ?: 0) > max) return@put call.respond(HttpStatusCode.PayloadTooLarge, "大きすぎます（上限 ${wiki.config.maxDownloadMb}MB）")
+                val created = wiki.downloadStore().file(name) == null
+                val instance = call.request.header(RelayWiki.INSTANCE_HEADER)
+                val info = try {
+                    withContext(Dispatchers.IO) {
+                        call.receiveChannel().toInputStream().use { wiki.putDownloadFrom(name, it, instance) }
+                    }
+                } catch (e: IllegalArgumentException) {
+                    return@put call.respond(HttpStatusCode.BadRequest, e.message ?: "不正な zip です")
+                }
+                call.respondText(downloadJson(info).toString(), ContentType.Application.Json, if (created) HttpStatusCode.Created else HttpStatusCode.OK)
+            }
+            delete("{name...}") {
+                if (!call.authorized(wiki)) return@delete call.respond(HttpStatusCode.Unauthorized)
+                val name = call.parameters.getAll("name").orEmpty().joinToString("/")
+                call.respond(if (DownloadStore.validName(name) && wiki.deleteDownloadFull(name)) HttpStatusCode.NoContent else HttpStatusCode.NotFound)
+            }
+        }
+
         // 編集画面のプレビュー（保存はしない）
         post("/api/preview") {
+            // 誰でも重い描画をさせられないよう、編集の許可があるブラウザーだけ
+            if (call.editSession(wiki) == null) return@post call.respond(HttpStatusCode.Forbidden, "プレビューは、マイクラで /wiki edit を実行してから使えます")
+            if (!previewLimit.tryAcquire(call.clientIp())) return@post call.respondTooMany()
             if ((call.request.contentLength() ?: 0) > MAX_BODY_BYTES * 2) return@post call.respond(HttpStatusCode.PayloadTooLarge)
             val form = call.receiveParameters()
             val text = form["text"].orEmpty().replace("\r\n", "\n")
             if (text.toByteArray().size > MAX_BODY_BYTES) return@post call.respond(HttpStatusCode.PayloadTooLarge)
-            val r = wiki.renderText(text, form["path"]?.let(PagePaths::normalize))
+            val r = wiki.rendering { wiki.renderText(text, form["path"]?.let(PagePaths::normalize)) }
             val html = (r.title?.let { "<h1 class=\"page-name\">" + escapeHtml(it) + "</h1>" } ?: "") + r.html
             call.respondText(html, ContentType.Text.Html.withCharset(Charsets.UTF_8))
         }
@@ -518,6 +588,26 @@ private fun ApplicationCall.pagePathOrNull(): String? =
     PagePaths.normalize(parameters.getAll("path").orEmpty().joinToString("/"))
 
 /** `Authorization: Bearer <api-key>` を確認する */
+/** 回数制限で数えないもの（ページを開くと一緒にたくさん読まれる、軽いファイル） */
+private val RATE_FREE_PREFIXES = listOf("/static/", EMOJI_PREFIX, "/files/", ImageInbox.PREFIX, "/favicon", DownloadStore.PREFIX)
+
+/** 接続してきた相手の IP（X-Forwarded-For は信じない。偽れるため） */
+private fun downloadJson(d: com.eastcompany.eastsub.plugWiki.api.DownloadInfo) = buildJsonObject {
+    put("server", d.server)
+    put("name", d.name)
+    put("url", d.url)
+    put("sha1", d.sha1)
+    put("size", d.size)
+    put("updatedAt", d.updatedAt.toString())
+}
+
+private fun ApplicationCall.clientIp(): String = request.origin.remoteAddress
+
+private suspend fun ApplicationCall.respondTooMany() {
+    response.headers.append(HttpHeaders.RetryAfter, "60")
+    respondText("アクセスが多すぎます。1 分ほど待ってから開き直してください。", ContentType.Text.Plain.withCharset(Charsets.UTF_8), HttpStatusCode.TooManyRequests)
+}
+
 private fun ApplicationCall.authorized(wiki: PlugWikiCore): Boolean {
     val key = wiki.config.apiKey
     if (key.isBlank()) return false

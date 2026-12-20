@@ -45,6 +45,9 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     @Volatile
     private var inbox = newInbox(config)
 
+    @Volatile
+    private var downloads = newDownloads(config)
+
     /** URL から画像を取る（テストでは LAN のアドレスも許す） */
     internal var imageFetcher = ImageFetcher(config.maxFileMb.toLong() * 1024 * 1024)
 
@@ -111,6 +114,7 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         renderer = newRenderer(newConfig)
         files = newFileStore(newConfig)
         inbox = newInbox(newConfig)
+        downloads = newDownloads(newConfig)
         imageFetcher = ImageFetcher(newConfig.maxFileMb.toLong() * 1024 * 1024)
         start()
     }
@@ -184,6 +188,64 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         config.baseUrl + PagePaths.fileUrlPath(files.normalize(path) ?: throw IllegalArgumentException("不正なファイル名です: $path"))
 
     internal fun fileStore(): FileStore = files
+
+    // ---- 配布する zip ----
+
+    /** このプロセスの印（同じ server-id のサーバーが 2 つあるのを見つけるため。起動のたびに変わる） */
+    internal val instanceId: String = java.util.UUID.randomUUID().toString()
+
+    override fun putDownload(name: String, file: java.nio.file.Path): com.eastcompany.eastsub.plugWiki.api.DownloadInfo {
+        require(DownloadStore.validApiName(name)) { DownloadStore.NAME_RULE + ": " + name }
+        noteServer(config.serverId, instanceId)
+        return java.nio.file.Files.newInputStream(file).use { info(downloads.put(config.serverId + "/" + name, it)) }
+    }
+
+    /** HTTP で届いた zip を置く（中継モードのサーバーから。[fullName] は `サーバー ID/プラグイン名/ファイル名.zip`） */
+    internal fun putDownloadFrom(fullName: String, input: java.io.InputStream, instance: String?): com.eastcompany.eastsub.plugWiki.api.DownloadInfo {
+        require(DownloadStore.validName(fullName)) { DownloadStore.NAME_RULE + ": " + fullName }
+        if (instance != null) noteServer(fullName.substringBefore('/'), instance)
+        return info(downloads.put(fullName, input))
+    }
+
+    override fun getDownload(name: String): com.eastcompany.eastsub.plugWiki.api.DownloadInfo? =
+        if (DownloadStore.validApiName(name)) downloads.get(config.serverId + "/" + name)?.let(::info) else null
+
+    override fun deleteDownload(name: String): Boolean =
+        DownloadStore.validApiName(name) && downloads.delete(config.serverId + "/" + name)
+
+    /** `サーバー ID/プラグイン名/ファイル名.zip` で消す（中継モードのサーバーから） */
+    internal fun deleteDownloadFull(fullName: String): Boolean = downloads.delete(fullName)
+
+    override fun listDownloads(): List<com.eastcompany.eastsub.plugWiki.api.DownloadInfo> = downloads.list().map(::info)
+
+    internal fun downloadStore(): DownloadStore = downloads
+
+    private fun info(e: DownloadStore.Entry) = com.eastcompany.eastsub.plugWiki.api.DownloadInfo(
+        e.name.substringBefore('/'), e.name.substringAfter('/'),
+        config.baseUrl + DownloadStore.urlPath(e.name, e.sha1), e.sha1, e.size, e.updatedAt,
+    )
+
+    /** server-id → (今の印, 1 つ前の印)。印が前のものに戻ったら、同じ ID のサーバーが 2 つある（再起動なら戻らない） */
+    private val serverInstances = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String?>>()
+    private val warnedServers: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    internal fun noteServer(serverId: String, instance: String) {
+        val prev = serverInstances[serverId]
+        when {
+            prev == null -> serverInstances[serverId] = instance to null
+            prev.first == instance -> {}
+            prev.second == instance -> {
+                serverInstances[serverId] = instance to prev.first
+                if (warnedServers.add(serverId)) {
+                    log.warn("server-id が「{}」のサーバーが 2 つあるようです。配る zip が上書きし合うので、片方の config.yml の server-id を変えてください", serverId)
+                }
+            }
+            else -> serverInstances[serverId] = instance to prev.first
+        }
+    }
+
+    /** 同じ server-id のサーバーが 2 つあると分かった ID */
+    internal fun duplicateServerIds(): Set<String> = warnedServers.toSet()
 
     internal fun inbox(): ImageInbox = inbox
 
@@ -619,6 +681,15 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     internal fun renderText(text: String, path: String? = null): MarkdownRenderer.Rendered =
         renderer.render(Parts.expand(text, path) { store.read(it) }, takeTitle = true)
 
+    /** ページを描く処理を流す先。同時に [WikiConfig.maxConcurrentRenders] 個までしか動かさない（待つ間はスレッドを塞がない） */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val renderDispatcher: kotlinx.coroutines.CoroutineDispatcher =
+        config.maxConcurrentRenders.takeIf { it > 0 }?.let { kotlinx.coroutines.Dispatchers.Default.limitedParallelism(it) }
+            ?: kotlinx.coroutines.Dispatchers.Default
+
+    /** 重い描画は、これを通して動かす（アクセスが集中しても CPU を使い切らない） */
+    internal suspend fun <T> rendering(block: () -> T): T = kotlinx.coroutines.withContext(renderDispatcher) { block() }
+
     internal fun renderPage(path: String): RenderedPage? {
         val text = store.read(path) ?: return null
         val rendered = renderer.render(Parts.expand(text, path) { store.read(it) }, takeTitle = true)
@@ -701,6 +772,8 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         if (path == PagePaths.INDEX) "トップページ" else path.substringAfterLast('/')
 
     private fun newFileStore(c: WikiConfig) = FileStore(c.resolvedFilesDir, c.maxFileMb.toLong() * 1024 * 1024)
+
+    private fun newDownloads(c: WikiConfig) = DownloadStore(c.resolvedDownloadsDir, c.maxDownloadMb.toLong() * 1024 * 1024)
 
     private fun newInbox(c: WikiConfig) = ImageInbox(c.resolvedInboxDir, c.maxFileMb.toLong() * 1024 * 1024)
 

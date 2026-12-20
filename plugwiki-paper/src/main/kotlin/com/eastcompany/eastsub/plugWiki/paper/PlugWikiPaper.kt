@@ -56,6 +56,14 @@ class PlugWikiPaper : JavaPlugin() {
         })
     }
 
+    /** /plugwiki downloads：中継モードは通信するので非同期で */
+    fun downloadReport(done: (List<com.eastcompany.eastsub.plugWiki.core.PlugWikiNode.ReportLine>) -> Unit) {
+        server.scheduler.runTaskAsynchronously(this, Runnable {
+            val lines = wiki.downloadReport()
+            server.scheduler.runTask(this, Runnable { done(lines) })
+        })
+    }
+
     /** /plugwiki revert：荒らしの編集をまとめて戻す。ページを読み書きするので非同期で */
     fun revertPlayer(player: String, hours: Long, by: String, apply: Boolean, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.RevertResult) -> Unit) {
         server.scheduler.runTaskAsynchronously(this, Runnable {
@@ -83,6 +91,9 @@ class PlugWikiPaper : JavaPlugin() {
         })
     }
 
+    private fun newServerId(): String =
+        "srv-" + java.util.HexFormat.of().formatHex(ByteArray(3).also { java.security.SecureRandom().nextBytes(it) })
+
     private fun loadWikiConfig(): WikiConfig {
         reloadConfig()
         val c = config
@@ -99,8 +110,18 @@ class PlugWikiPaper : JavaPlugin() {
             saveConfig()
             logger.info("API キーを作成して config.yml に保存しました")
         }
+        // このサーバーの ID（配る zip の置き場に付けて、どのサーバーが送ったかを見分ける）。無ければ作って保存する
+        var serverId = c.getString("server-id").orEmpty().trim()
+        if (!WikiConfig.validServerId(serverId)) {
+            if (serverId.isNotEmpty()) logger.warning("server-id「$serverId」は使えないので、作り直します（${WikiConfig.SERVER_ID_RULE}）")
+            serverId = newServerId()
+            c.set("server-id", serverId)
+            saveConfig()
+            logger.info("このサーバーの ID を「$serverId」にして config.yml に保存しました（lobby などに変えても構いません）")
+        }
         return WikiConfig(
             mode = mode,
+            serverId = serverId,
             relayUrl = c.getString("relay-url").orEmpty().trim(),
             relayRetrySeconds = c.getLong("relay-retry-seconds", 30),
             pagesDir = dataFolder.toPath().resolve(c.getString("pages-dir", "pages")!!),
@@ -126,6 +147,12 @@ class PlugWikiPaper : JavaPlugin() {
             recentCount = c.getInt("recent-count", 10),
             atwikiMenuUrl = c.getString("atwiki-menu-url").orEmpty().trim(),
             atwikiMenuIntervalMinutes = c.getLong("atwiki-menu-interval-minutes", 5),
+            rateLimitPerMinute = c.getInt("rate-limit-per-minute", 120),
+            previewLimitPerMinute = c.getInt("preview-limit-per-minute", 60),
+            maxConcurrentRenders = c.getInt("max-concurrent-renders", 2),
+            downloadsDir = dataFolder.toPath().resolve(c.getString("downloads-dir", "downloads")!!),
+            maxDownloadMb = c.getInt("max-download-size-mb", 100),
+            downloadLimitPerMinute = c.getInt("download-limit-per-minute", 10),
         )
     }
 

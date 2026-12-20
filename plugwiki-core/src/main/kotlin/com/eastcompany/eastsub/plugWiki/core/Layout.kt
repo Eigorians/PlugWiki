@@ -91,7 +91,7 @@ private suspend fun ApplicationCall.respondWiki(
     status: HttpStatusCode = HttpStatusCode.OK,
     main: DIV.() -> Unit,
 ) {
-    val chrome = wiki.chrome()
+    val chrome = wiki.rendering { wiki.chrome() }
     val now = Instant.now()
     respondHtml(status) {
         lang = "ja"
@@ -222,7 +222,7 @@ private fun crumbsFor(wiki: PlugWikiCore, path: String, title: String): List<Cru
 }
 
 internal suspend fun ApplicationCall.respondPage(wiki: PlugWikiCore, path: String) {
-    val page = wiki.renderPage(path) ?: return respondNotFound(wiki, path)
+    val page = wiki.rendering { wiki.renderPage(path) } ?: return respondNotFound(wiki, path)
     respondWiki(wiki, page.title, crumbsFor(wiki, path, page.title)) {
         pageInfo(wiki.config.title, page.title, page.lastModified)
         div("wiki-body") {
@@ -406,10 +406,12 @@ private fun editCrumbs(wiki: PlugWikiCore, path: String, label: String) =
 /** 編集画面。ゲーム内の `/plugwiki edit` のリンクで許可を受けたブラウザーだけが保存でき、保存するとすぐ反映される */
 internal suspend fun ApplicationCall.respondEditor(
     wiki: PlugWikiCore, path: String, text: String? = null, error: String? = null, notice: String? = null,
+    loginOnly: Boolean = false,
 ) {
     val reason = wiki.notEditableReason(path)
     val current = wiki.getPage(path)
-    respondWiki(wiki, "$path の編集", editCrumbs(wiki, path, "編集"), if (reason != null) HttpStatusCode.Forbidden else HttpStatusCode.OK) {
+    val status = if (reason != null || loginOnly) HttpStatusCode.Forbidden else HttpStatusCode.OK
+    respondWiki(wiki, "$path の編集", editCrumbs(wiki, path, "編集"), status) {
         pageInfo(wiki.config.title, "$path の編集", null)
         div("wiki-body") {
             id = "wikibody"
@@ -422,12 +424,16 @@ internal suspend fun ApplicationCall.respondEditor(
             if (notice != null) p("note") { strong { +notice } }
             if (session == null) {
                 div("login-needed") {
-                    strong { +"保存するには、マイクラでの確認が要ります。" }
+                    strong { +(if (loginOnly) "編集するには、マイクラでの確認が要ります。" else "保存するには、マイクラでの確認が要ります。") }
                     +" マイクラで "
                     code { +"/wiki edit" }
                     +"（プロキシでは "
                     code { +"/vwiki edit" }
                     +"）を実行して、チャットに出たリンクをクリックしてください。そのブラウザーで ${wiki.editAccess.sessionLabel}、保存するとすぐ反映されるようになります（荒らし対策。編集した人としてマイクラの名前が残ります）。"
+                }
+                if (loginOnly) {
+                    p { a(href = PagePaths.urlPath(path)) { +"ページに戻る" } }
+                    return@div
                 }
             }
             wiki.meta(path)?.let { m ->
@@ -584,7 +590,7 @@ internal suspend fun ApplicationCall.respondRevision(wiki: PlugWikiCore, path: S
     val current = wiki.getPage(path)
     val isCurrent = current != null && PageMetaStore.hash(current) == RevisionStore.hashOf(revId)
     val reason = wiki.notEditableReason(path)
-    val preview = wiki.renderText(text, path)
+    val preview = wiki.rendering { wiki.renderText(text, path) }
     respondWiki(wiki, "$path の前の版", editCrumbs(wiki, path, "前の版")) {
         pageInfo(wiki.config.title, "$path の前の版", null)
         div("wiki-body") {

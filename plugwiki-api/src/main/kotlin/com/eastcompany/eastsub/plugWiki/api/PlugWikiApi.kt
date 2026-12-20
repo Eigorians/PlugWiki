@@ -1,5 +1,6 @@
 package com.eastcompany.eastsub.plugWiki.api
 
+import java.nio.file.Path
 import java.time.Instant
 
 /**
@@ -56,7 +57,46 @@ interface PlugWikiApi {
 
     /** 画像の公開 URL。 */
     fun fileUrl(path: String): String
+
+    /**
+     * 配布する zip（リソースパックなど）を置く。同じ名前なら置き換える。PlugWiki 1.2.3 から。
+     * 名前は `プラグイン名/ファイル名.zip` の形（例: `ResourcePackFlow/pack.zip`）。どちらも英数字と `.` `_` `-` だけ。
+     * PlugWiki がこのサーバーの ID（config.yml の `server-id`）を頭に付け、サーバーとプラグインごとのフォルダーに分けて置くので、
+     * 別のサーバーや別のプラグインの zip を上書きしない。
+     * 戻り値の [DownloadInfo.url] と [DownloadInfo.sha1] は、そのままプレイヤーに送れる（`Player.setResourcePack` など）。
+     *
+     * ファイルを写して SHA-1 を計算し、中継モードではメインの Wiki へ送るので、メインスレッドでは呼ばない。
+     * @throws IllegalArgumentException 名前が不正、zip でない、大きすぎるとき
+     * @throws IllegalStateException 中継モードで、メインの Wiki に送れなかったとき
+     */
+    fun putDownload(name: String, file: Path): DownloadInfo
+
+    /** このサーバーが配布している zip の情報（名前は `プラグイン名/ファイル名.zip`）。無ければ null。 */
+    fun getDownload(name: String): DownloadInfo?
+
+    /** このサーバーが配布している zip の配布をやめて消す。消したら true。 */
+    fun deleteDownload(name: String): Boolean
+
+    /** 配布している zip の一覧（ほかのサーバーが送ったものも含む。[DownloadInfo.server] で見分ける）。 */
+    fun listDownloads(): List<DownloadInfo>
 }
+
+/**
+ * 配布している zip。
+ * @property server 送ったサーバーの ID（config.yml の `server-id`）
+ * @property name `プラグイン名/ファイル名.zip`
+ * @property url ダウンロードの URL。末尾に `?v=` で SHA-1 の頭が付くので、中身が変わると URL も変わる
+ * @property sha1 中身の SHA-1（16 進の小文字 40 文字）
+ * @property size バイト数
+ */
+data class DownloadInfo(
+    val server: String,
+    val name: String,
+    val url: String,
+    val sha1: String,
+    val size: Long,
+    val updatedAt: Instant,
+)
 
 data class PageInfo(
     val path: String,

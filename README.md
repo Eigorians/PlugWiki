@@ -30,6 +30,54 @@
 ./gradlew :plugwiki-standalone:run
 ```
 
+## アクセスの制限
+
+荒らしや攻撃で Wiki とサーバーが重くならないように、次の制限があります（`config.yml`）。
+
+| 設定 | 既定 | 内容 |
+|:--|:--|:--|
+| `rate-limit-per-minute` | 120 | 1 つの IP から 1 分間に開けるページの数。画像・CSS・JS と、API キー付きのプラグインの通信は数えない |
+| `preview-limit-per-minute` | 60 | 1 つの IP から 1 分間にできる、編集画面のプレビューと保存の数 |
+| `max-concurrent-renders` | 2 | ページを同時にいくつまで描くか。アクセスが集中しても、CPU はこの数のコアまでしか使わない |
+| `download-limit-per-minute` | 10 | 1 つの IP から 1 分間にダウンロードできる zip の数（`/dl/`） |
+
+どれも 0 で制限しません。超えたアクセスには `429`（1 分ほど待ってね）を返します。
+
+編集画面とプレビューは、ゲーム内の `/wiki edit` のリンクで許可を受けたブラウザーだけが使えます。許可の無い人には、案内だけを出します。
+
+## マイクラと切り離して動かす
+
+Wiki を Paper の外で、別のプロセスとして動かせます。Wiki が重くなったり落ちたりしても、マイクラを巻き込みません。メモリと CPU にも上限を付けられます。
+
+1. **Wiki 本体**：`./gradlew :plugwiki-standalone:installDist` で、`plugwiki-standalone/build/install/plugwiki-standalone/` に起動スクリプト（`bin/plugwiki-standalone`）ができます。設定は環境変数で渡します（`Main.kt` の先頭に一覧）。
+   - 既定でメモリは 1GB（`-Xmx1g`）、CPU は 2 コア分（`-XX:ActiveProcessorCount=2`）です。変えるときは `JAVA_OPTS="-Xmx2g"` のように渡します。
+   - データは、今の `plugins/PlugWiki/` の `pages` と `files` を、`PLUGWIKI_DIR` と `PLUGWIKI_FILES_DIR` で指した場所に移します。
+2. **Paper 側**：PlugWiki の `config.yml` を `mode: relay` にし、`relay-url` に Wiki 本体の URL（例: `http://127.0.0.1:8090`）、`api-key` に Wiki 本体の `PLUGWIKI_API_KEY` を書きます。プラグインからのページと `/wiki edit` のリンクは、Wiki 本体に送られます。
+
+Linux では systemd で動かすと、OS で上限を確実に付けられます。
+
+```ini
+# /etc/systemd/system/plugwiki.service
+[Service]
+# マイクラのファイルを書き換えられないユーザーで動かす
+User=plugwiki
+WorkingDirectory=/srv/plugwiki
+Environment=PLUGWIKI_PORT=8090 PLUGWIKI_DIR=/srv/plugwiki/pages PLUGWIKI_FILES_DIR=/srv/plugwiki/files
+# PLUGWIKI_API_KEY=... を書いたファイル（ほかの人が読めないようにする）
+EnvironmentFile=/srv/plugwiki/secret.env
+ExecStart=/srv/plugwiki/app/bin/plugwiki-standalone
+# メモリの上限（超えたら Wiki だけが止まる）
+MemoryMax=1500M
+# CPU は 2 コア分まで
+CPUQuota=200%
+# CPU の取り合いではマイクラを優先する
+Nice=10
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
 ## ページの置き方
 
 `plugins/PlugWiki/pages/` 以下のファイルがそのままページになります。置けばすぐに反映され、再起動は不要です。
@@ -73,6 +121,55 @@ wiki.putPage("ショップ", buildShopMarkdown()); // MyPlugin/ショップ。�
 
 `PlugWikiApi`（`plugwiki-api`）を ServicesManager から直接使うこともできますが、plugin.yml 形式のプラグインからはクラスが見えない場合があるので、通常は PlugWikiClient を使ってください。
 
+### PlugWikiApi のメソッド
+
+`plugwiki-api`（Wiki の `/download/plugwiki-api.jar` からも取れる）を `compileOnly` にして使います。Paper では `server.servicesManager.load(PlugWikiApi::class.java)`、Velocity では下の「Velocity のプラグインから使う」の方法で取り出します。中継モードのサーバーでも同じように使え、メインの Wiki に送られます。
+
+| メソッド | 内容 |
+|:--|:--|
+| `getPage(path)` | ページの本文（Markdown）。無ければ null |
+| `putPage(path, markdown)` | ページを作る・上書きする（リアルタイムのページ。Web では編集できない） |
+| `publishPage(path, markdown)` | 説明ページを送る（人が Web で編集していれば、そちらを優先して上書きしない） |
+| `deletePage(path)` | ページを消す |
+| `listPages()` | ページの一覧（`_` で始まる特別なページを除く） |
+| `pageUrl(path)` | ページの公開 URL |
+| `putFile(path, data)` | 画像を置く（png / jpg / gif / webp。1 枚 5MB まで） |
+| `deleteFile(path)` / `listFiles()` / `fileUrl(path)` | 画像を消す・一覧・公開 URL |
+| `putDownload(name, file)` | 配布する zip を置く（1.2.3 から。下の「zip を配る」） |
+| `getDownload(name)` / `listDownloads()` / `deleteDownload(name)` | 配布している zip の情報・一覧・配布をやめる |
+
+ページ名は `/` 区切りで階層にできます（例: `shop/weapons`）。ページ名や画像が不正なときは `IllegalArgumentException` になります。
+
+### zip を配る（リソースパックなど）
+
+プラグインが作った zip を PlugWiki に渡すと、PlugWiki が `/dl/<サーバー ID>/<プラグイン名>/<ファイル名>.zip` で配ります。プラグインは自分で Web サーバーを持たなくて済みます。
+
+```kotlin
+val wiki = server.servicesManager.load(PlugWikiApi::class.java) ?: return
+// ファイルを写して SHA-1 を計算するので、メインスレッドでは呼ばない
+server.scheduler.runTaskAsynchronously(this, Runnable {
+    val info = wiki.putDownload("ResourcePackFlow/pack.zip", dataFolder.toPath().resolve("pack.zip"))
+    // info.url  … https://wiki.example.com/dl/lobby/ResourcePackFlow/pack.zip?v=3fa9c1d2e4b5（中身が変わると ?v= も変わる）
+    // info.sha1 … 中身の SHA-1。リソースパックなら、そのままプレイヤーに送れる
+    server.scheduler.runTask(this, Runnable {
+        val hash = java.util.HexFormat.of().parseHex(info.sha1) // SHA-1 を 20 バイトにする
+        for (p in server.onlinePlayers) p.setResourcePack(info.url, hash)
+    })
+})
+```
+
+- 名前は `プラグイン名/ファイル名.zip` の形です（例: `ResourcePackFlow/pack.zip`、`Casino/addon.zip`）。どちらも英数字と `.` `_` `-` だけです。フォルダーの無い名前（`pack.zip`）は断ります
+- PlugWiki が、送ったサーバーの ID（`config.yml` の `server-id`）を頭に付けて、`downloads/<サーバー ID>/<プラグイン名>/<ファイル名>.zip` に置きます。別のサーバーや別のプラグインが同じ名前で送っても、上書きしません。プラグインはサーバー ID を知らなくて構いません
+- `server-id` は、空なら初回起動時に自動で作ります（`srv-7f3a9c` など。Velocity は `proxy-…`）。`lobby` や `main` のような名前に変えて構いません。ほかのサーバーと同じ ID にすると上書きし合うので、メインの Wiki が気づいたらログと `/plugwiki downloads` で知らせます
+- `getDownload` と `deleteDownload` は、このサーバーが送った zip だけを扱います。`listDownloads` は、ほかのサーバーが送ったものも含めて返します（`server` で見分けます）
+- 中身が zip でなければ断ります
+- 同じ名前で置くと入れ替わります。一時ファイルに写してから入れ替えるので、ダウンロードの途中で壊れた zip を渡すことはありません
+- 1 つあたりの上限は `max-download-size-mb`（既定 100MB）、置き場は `downloads-dir`（既定 `plugins/PlugWiki/downloads`。中にプラグインごとのフォルダーができる）です
+- 何を配っているかは、ゲーム内の `/plugwiki downloads` で、サーバーとプラグインごとに確かめられます
+- 1 つの IP から 1 分間にダウンロードできるのは `download-limit-per-minute` 回（既定 10）までです。くり返しダウンロードで回線を埋められないようにするためです
+- 中継モードでは、zip をその場でメインの Wiki へ送ります（送信待ちにはしません）。戻ってきたときにはメインで配れる状態なので、URL をすぐプレイヤーに送れます。送れなければ `IllegalStateException` になります
+- PlugWiki 1.2.2 以前では、このメソッドはありません（呼ぶと `AbstractMethodError`）。使うプラグインは、PlugWiki 1.2.3 以上を前提にしてください
+
 ### Velocity のプラグインから使う
 
 PlugWikiClient は Paper 用なので、Velocity では `plugwiki-api` を `compileOnly` にして、velocity-plugin.json で `plugwiki` に依存し、PlugWiki のインスタンスを `PlugWikiApi` として使います。
@@ -104,7 +201,7 @@ Web で編集するには、まずマイクラで `/wiki edit`（プロキシで
 - リンクのトークンは推測できない長さで、10 分以内に 1 回だけ使え、開くとすぐ使い切ってクッキーに置き換えます。トークンの入った URL は履歴に残らないよう、すぐ別の URL に移ります
 - 許可はサーバーを再起動しても続きます（`pages/.plugwiki/sessions.json`。許可の値そのものではなく、ハッシュだけを保存するので、ファイルを見られてもなりすましには使えません）
 - 共用の PC などでは、`/session` の「このブラウザーの許可をやめる」で消せます。管理者は `/plugwiki logout <プレイヤー>` で、その人の許可をすべてやめられます
-- 許可の無いブラウザーでも編集画面を開いて書けますが、保存はできません（書いた本文は消えません）
+- 許可の無いブラウザーでは、編集画面もプレビューも使えません（案内だけを出します）。書いている途中で許可が切れたときは、保存できなかった本文を消さずに画面に戻します
 - 書いている間にほかの人が同じページを保存していたら、上書きせずに止めます
 
 | ページの種類 | 編集 | プラグインが送ってきたとき |
@@ -181,6 +278,10 @@ ln -s /srv/minecraft/resourcepacks plugins/PlugWiki/resourcepacks
 | GET | `/api/emoji` | 使える絵文字の名前（JSON: `ready` / `version` / `names`、リソースパックのアイテムは `packNames`） |
 | PUT | `/api/files/{ファイル名}` | 画像を送る（png / jpg / gif / webp、1 枚 5 MB まで） |
 | DELETE | `/api/files/{ファイル名}` | 画像を削除 |
+| GET | `/dl/{サーバー ID}/{プラグイン名}/{ファイル名}.zip` | 配布している zip のダウンロード（キー不要。IP ごとに回数の制限あり） |
+| GET | `/api/downloads` | 配布している zip の一覧（要キー。JSON `server` / `name` / `url` / `sha1` / `size` / `updatedAt`） |
+| PUT | `/api/downloads/{サーバー ID}/{プラグイン名}/{ファイル名}.zip` | zip を置く・入れ替える（要キー。本文に zip をそのまま送る。応答は上と同じ形の JSON） |
+| DELETE | `/api/downloads/{サーバー ID}/{プラグイン名}/{ファイル名}.zip` | 配布をやめる（要キー） |
 | GET | `/download/PlugWiki.jar` | PlugWiki 本体の jar（Paper で動いているときだけ。連携するプラグインのテストサーバー用） |
 | GET | `/download/PlugWikiClient.java` | 各プラグインにコピーする送信用のソース |
 | GET | `/api/human-edits?root=<階層>` | 人が編集して、プラグインがまだ取り込んでいない説明ページ |
@@ -209,6 +310,7 @@ Windows の curl は、コマンドラインに直接書いた日本語を Shift
 |:--|:--|:--|
 | `/plugwiki`（`/wiki`） | 誰でも | Wiki の URL をクリックできる形で表示 |
 | `/plugwiki status` | `plugwiki.admin` | 起動状態とページ数 |
+| `/plugwiki downloads` | `plugwiki.admin` | 配っている zip（サーバーとプラグインごとに、名前・大きさ・SHA-1・更新日時）と、どこから配っているか。同じ server-id のサーバーが 2 つあれば知らせる。クリックでダウンロードできる |
 | `/plugwiki reload` | `plugwiki.admin` | config.yml を読み直して再起動 |
 | `/plugwiki edit`（`/plugwiki image` も同じ） | `plugwiki.edit`（初期値: 全員） | Web で編集できるようにするリンクを出す。開いたブラウザーでは 7 日間、保存がそのまま自分の名前で反映され、画像もコピー＆ペーストで貼れる |
 | `/plugwiki image <名前> <URL>` | `plugwiki.edit`（初期値: 全員） | URL の画像を一時置き場に入れる（編集画面の「画像を貼る」で選べる） |
@@ -217,7 +319,7 @@ Windows の curl は、コマンドラインに直接書いた日本語を Shift
 
 荒らしにページを何枚も書き換えられたときは、`/plugwiki revert <プレイヤー>` で何が戻るかを確かめてから、`confirm` を付けて実行します。その人の後に誰も書いていないページは、その人が編集する前の版に戻ります。その人が作ったページは消えます。その人の後に別の人やプラグインが書き換えたページは戻さないので、編集記録から手で戻してください。戻した操作も編集記録に残ります。
 
-Velocity 版では、バックエンドの Paper 版と区別するために `/vwiki`、`/vwiki status`、`/vwiki reload`、`/vwiki edit`、`/vwiki revert`、`/vwiki logout` などです（権限は同じ `plugwiki.admin`）。
+Velocity 版では、バックエンドの Paper 版と区別するために `/vwiki`、`/vwiki status`、`/vwiki downloads`、`/vwiki reload`、`/vwiki edit`、`/vwiki revert`、`/vwiki logout` などです（権限は同じ `plugwiki.admin`）。
 
 ## 公開するとき
 

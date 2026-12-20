@@ -203,10 +203,10 @@ class EditTest {
 
         // トップページも編集できる
         assertContains(client.get("/").bodyAsText(), "href=\"/edit/index\"")
-        assertEquals(HttpStatusCode.OK, client.get("/edit/index").status)
+        assertEquals(HttpStatusCode.OK, client.get("/edit/index") { header("Cookie", w.sessionCookie("Steve")) }.status)
 
         // 編集画面 → 許可のあるブラウザーで保存 → すぐ反映
-        val editor = client.get("/edit/P/%E8%AA%AC%E6%98%8E").bodyAsText()
+        val editor = client.get("/edit/P/%E8%AA%AC%E6%98%8E") { header("Cookie", w.sessionCookie("Steve")) }.bodyAsText()
         assertContains(editor, ">保存<")
         val base = Regex("""name="base" value="([0-9a-f]+)"""").find(editor)!!.groupValues[1]
         val saved = client.submitForm("/edit/P/%E8%AA%AC%E6%98%8E", parameters {

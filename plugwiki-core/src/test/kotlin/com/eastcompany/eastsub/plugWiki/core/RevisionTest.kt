@@ -1,5 +1,7 @@
 package com.eastcompany.eastsub.plugWiki.core
 
+import io.ktor.http.HttpHeaders
+import io.ktor.client.request.header
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
@@ -146,7 +148,7 @@ class RevisionTest {
         assertEquals(HttpStatusCode.NotFound, client.get("/history/P/a?rev=1-" + "0".repeat(24)).status)
 
         // 戻すは、その版の本文を入れた編集画面（保存すると戻る）
-        val editor = client.get("/edit/P/a?rev=$old").bodyAsText()
+        val editor = client.get("/edit/P/a?rev=$old") { header(HttpHeaders.Cookie, w.sessionCookie()) }.bodyAsText()
         assertContains(editor, "前の版")
         assertContains(editor, "元の文")
         assertNotNull(w.getPage("P/a")).also { assertContains(it, "荒らし") }

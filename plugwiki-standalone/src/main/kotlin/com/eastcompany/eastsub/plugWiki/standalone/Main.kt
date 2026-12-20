@@ -11,7 +11,11 @@ import java.util.Base64
  * マイクラサーバーなしで PlugWiki を起動する（見た目の確認や独自サーバーへの移行用）。
  * 環境変数: PLUGWIKI_PORT, PLUGWIKI_DIR, PLUGWIKI_API_KEY, PLUGWIKI_TITLE, PLUGWIKI_PUBLIC_URL,
  *          PLUGWIKI_ATWIKI_MENU_URL, PLUGWIKI_ATWIKI_MENU_INTERVAL, PLUGWIKI_FILES_DIR,
- *          PLUGWIKI_MC_EMOJI, PLUGWIKI_MC_VERSION（空なら最新のリリース）, PLUGWIKI_INBOX_DIR（画像の一時置き場）
+ *          PLUGWIKI_MC_EMOJI, PLUGWIKI_MC_VERSION（空なら最新のリリース）, PLUGWIKI_INBOX_DIR（画像の一時置き場）,
+ *          PLUGWIKI_RATE_LIMIT（1 つの IP から 1 分間に開けるページの数）, PLUGWIKI_PREVIEW_LIMIT（プレビューと保存の数）,
+ *          PLUGWIKI_MAX_RENDERS（ページを同時に描く数）,
+ *          PLUGWIKI_SERVER_ID（このサーバーの ID。既定 main）, PLUGWIKI_DOWNLOADS_DIR（配布する zip の置き場）, PLUGWIKI_MAX_DOWNLOAD_MB, PLUGWIKI_DOWNLOAD_LIMIT（1 分間のダウンロード数）
+ * メモリの上限は java の -Xmx で付ける（README の「マイクラと切り離して動かす」）。
  */
 fun main() {
     val log = LoggerFactory.getLogger("PlugWiki")
@@ -39,6 +43,13 @@ fun main() {
         publicUrl = env["PLUGWIKI_PUBLIC_URL"].orEmpty(),
         atwikiMenuUrl = env["PLUGWIKI_ATWIKI_MENU_URL"].orEmpty(),
         atwikiMenuIntervalMinutes = env["PLUGWIKI_ATWIKI_MENU_INTERVAL"]?.toLongOrNull() ?: 5,
+        rateLimitPerMinute = env["PLUGWIKI_RATE_LIMIT"]?.toIntOrNull() ?: 120,
+        previewLimitPerMinute = env["PLUGWIKI_PREVIEW_LIMIT"]?.toIntOrNull() ?: 60,
+        maxConcurrentRenders = env["PLUGWIKI_MAX_RENDERS"]?.toIntOrNull() ?: 2,
+        downloadsDir = env["PLUGWIKI_DOWNLOADS_DIR"]?.takeIf { it.isNotBlank() }?.let { Path.of(it) },
+        maxDownloadMb = env["PLUGWIKI_MAX_DOWNLOAD_MB"]?.toIntOrNull() ?: 100,
+        downloadLimitPerMinute = env["PLUGWIKI_DOWNLOAD_LIMIT"]?.toIntOrNull() ?: 10,
+        serverId = env["PLUGWIKI_SERVER_ID"]?.takeIf { it.isNotBlank() } ?: "main",
     )
 
     val wiki = PlugWikiCore(config, log)
