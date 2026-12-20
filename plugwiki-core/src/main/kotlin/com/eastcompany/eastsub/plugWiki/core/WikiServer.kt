@@ -438,8 +438,9 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
             val form = call.receiveParameters()
             val text = form["text"].orEmpty().replace("\r\n", "\n")
             if (text.toByteArray().size > MAX_BODY_BYTES) return@post call.respond(HttpStatusCode.PayloadTooLarge)
-            val r = wiki.rendering { wiki.renderText(text, form["path"]?.let(PagePaths::normalize)) }
-            val html = (r.title?.let { "<h1 class=\"page-name\">" + escapeHtml(it) + "</h1>" } ?: "") + r.html
+            val r = wiki.rendering { wiki.renderText(text, form["path"]?.let(PagePaths::normalize), lineMarks = true) }
+            val titleLine = r.titleLine?.let { " data-line=\"$it\"" }.orEmpty()
+            val html = (r.title?.let { "<h1 class=\"page-name\"$titleLine>" + escapeHtml(it) + "</h1>" } ?: "") + r.html
             call.respondText(html, ContentType.Text.Html.withCharset(Charsets.UTF_8))
         }
 

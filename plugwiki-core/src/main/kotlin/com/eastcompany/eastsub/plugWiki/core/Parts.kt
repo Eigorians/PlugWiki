@@ -42,25 +42,38 @@ object Parts {
      * 部品の中の `#part` は置き換えない（入れ子にしない）。部品の先頭の `# 見出し` は除く。
      * @param read ページ名 → 本文（無ければ null）
      */
-    fun expand(text: String, pagePath: String?, read: (String) -> String?): String {
-        if (!text.contains("#part(")) return text
+    fun expand(text: String, pagePath: String?, read: (String) -> String?): String = expandWithLines(text, pagePath, read).first
+
+    /**
+     * [expand] と同じ。あわせて、できた本文の各行が、元の本文の何行目から来たかを返す（部品の中身は `#part` の行）。
+     * 編集画面のプレビューで、カーソルのある行を探すのに使う
+     */
+    fun expandWithLines(text: String, pagePath: String?, read: (String) -> String?): Pair<String, IntArray> {
+        val lines = text.lines()
+        if (!text.contains("#part(")) return text to IntArray(lines.size) { it }
         var inFence = false
-        return text.lines().joinToString("\n") { line ->
+        val origin = ArrayList<Int>()
+        val out = lines.mapIndexed { i, line ->
             val t = line.trim()
             if (t.startsWith("```") || t.startsWith("~~~")) inFence = !inFence
             val m = if (inFence) null else PART.matchEntire(t)
-            if (m == null) return@joinToString line
-            val ref = m.groupValues[1].trim()
-            val found = PagePaths.partCandidates(pagePath, ref).firstNotNullOfOrNull { p -> read(p)?.let { p to it } }
-            if (found == null) {
-                "\n#partbegin(${encode(MISSING_PREFIX + ref)})\n\n（部品「$ref」はまだありません。プラグインが送ると、ここに出ます）\n\n$END\n"
-            } else {
-                val body = body(found.second).lines()
-                    .dropWhile { it.isBlank() }
-                    .let { if (it.firstOrNull()?.startsWith("# ") == true) it.drop(1) else it }
-                    .joinToString("\n").trim()
-                "\n#partbegin(${encode(found.first)})\n\n$body\n\n$END\n"
-            }
+            val r = if (m == null) line else partText(m.groupValues[1].trim(), pagePath, read)
+            repeat(r.count { it == '\n' } + 1) { origin += i }
+            r
+        }.joinToString("\n")
+        return out to origin.toIntArray()
+    }
+
+    private fun partText(ref: String, pagePath: String?, read: (String) -> String?): String {
+        val found = PagePaths.partCandidates(pagePath, ref).firstNotNullOfOrNull { p -> read(p)?.let { p to it } }
+        return if (found == null) {
+            "\n#partbegin(${encode(MISSING_PREFIX + ref)})\n\n（部品「$ref」はまだありません。プラグインが送ると、ここに出ます）\n\n$END\n"
+        } else {
+            val body = body(found.second).lines()
+                .dropWhile { it.isBlank() }
+                .let { if (it.firstOrNull()?.startsWith("# ") == true) it.drop(1) else it }
+                .joinToString("\n").trim()
+            "\n#partbegin(${encode(found.first)})\n\n$body\n\n$END\n"
         }
     }
 

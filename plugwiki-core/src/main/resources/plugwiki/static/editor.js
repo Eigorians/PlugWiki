@@ -16,12 +16,91 @@
     }).then(function (r) { return r.ok ? r.text() : Promise.reject(r.status); })
       .then(function (html) {
         if (my !== seq) return;
+        var keep = pv.scrollTop;
         pv.innerHTML = html;
+        pv.scrollTop = keep;
         setupResize();
+        follow(false);
       }).catch(function () { });
   }
   ta.addEventListener("input", function () { clearTimeout(timer); timer = setTimeout(refresh, 400); });
   refresh();
+
+  // ---- カーソルのある所を、プレビューで追いかけて色を付ける ----
+  // プレビューのかたまりには、元の本文の行（0 から）が data-line で付いている
+  var FOLLOW_KEY = "plugwiki.followCaret";
+  var followOn = localStorage.getItem(FOLLOW_KEY) !== "0";
+  var followBtn = document.querySelector(".follow-caret");
+  var userScrollUntil = 0, lastLine = -1, frame = 0;
+
+  function caretLine() {
+    var v = ta.value, end = ta.selectionStart, n = 0;
+    for (var i = v.indexOf("\n"); i !== -1 && i < end; i = v.indexOf("\n", i + 1)) n++;
+    return n;
+  }
+
+  // 行がその行以前で一番近いかたまり。同じ行なら、後に出てくる（内側の）もの。部品の中身は部品の枠ごと
+  function blockFor(line) {
+    var best = null, bestLine = -1;
+    var els = pv.querySelectorAll("[data-line]");
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      var l = parseInt(el.getAttribute("data-line"), 10);
+      if (l > line || l < bestLine) continue;
+      var part = el.parentElement && el.parentElement.closest("[data-part]");
+      if (part && pv.contains(part)) continue;
+      best = el; bestLine = l;
+    }
+    // 閉じた折りたたみの中なら、折りたたみの見出しに
+    if (best) {
+      var d = best.parentElement && best.parentElement.closest("details:not([open])");
+      while (d && pv.contains(d)) { best = d; d = d.parentElement && d.parentElement.closest("details:not([open])"); }
+    }
+    return best;
+  }
+
+  function follow(fromCaret) {
+    var old = pv.querySelector(".pv-cursor");
+    if (!followOn) { if (old) old.classList.remove("pv-cursor"); return; }
+    var line = caretLine();
+    var el = blockFor(line);
+    if (old && old !== el) old.classList.remove("pv-cursor");
+    if (!el) return;
+    el.classList.add("pv-cursor");
+    // 行が変わったとき、または描き直したときだけスクロール。プレビューを自分で動かした直後は追わない
+    if ((fromCaret && line === lastLine) || Date.now() < userScrollUntil) return;
+    lastLine = line;
+    var pr = pv.getBoundingClientRect(), er = el.getBoundingClientRect();
+    var margin = Math.min(60, pr.height / 4);
+    if (er.top < pr.top + margin || er.bottom > pr.bottom - margin) {
+      var target = pv.scrollTop + (er.top - pr.top) - Math.max(margin, (pr.height - Math.min(er.height, pr.height)) / 3);
+      pv.scrollTo({ top: Math.max(0, target), behavior: fromCaret ? "smooth" : "auto" });
+    }
+  }
+
+  function scheduleFollow() {
+    if (frame) return;
+    frame = setTimeout(function () { frame = 0; follow(true); }, 30);
+  }
+
+  document.addEventListener("selectionchange", function () { if (document.activeElement === ta) scheduleFollow(); });
+  ["keyup", "click", "focus"].forEach(function (t) { ta.addEventListener(t, scheduleFollow); });
+  ["wheel", "touchmove", "mousedown", "keydown"].forEach(function (t) {
+    pv.addEventListener(t, function () { userScrollUntil = Date.now() + 3000; }, { passive: true });
+  });
+
+  function setFollow(on) {
+    followOn = on;
+    localStorage.setItem(FOLLOW_KEY, on ? "1" : "0");
+    if (followBtn) followBtn.setAttribute("aria-pressed", on ? "true" : "false");
+    lastLine = -1;
+    userScrollUntil = 0;
+    follow(false);
+  }
+  if (followBtn) {
+    followBtn.setAttribute("aria-pressed", followOn ? "true" : "false");
+    followBtn.addEventListener("click", function () { setFollow(!followOn); });
+  }
 
   // ---- 本文の中の画像 ![説明](URL) を探す（コードの中は数えない） ----
   var IMAGE = /!\[([^\]\n]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g;

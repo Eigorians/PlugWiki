@@ -167,7 +167,7 @@ class ImageTest {
             val preview = client.submitForm("/api/preview", parameters { append("text", "# 題\n![赤|120](/inbox/Steve/%E8%B5%A4.png)\n<b>x</b>") }) {
                 header(HttpHeaders.Cookie, cookie)
             }.bodyAsText()
-            assertContains(preview, "<h1 class=\"page-name\">題</h1>")
+            assertContains(preview, "<h1 class=\"page-name\" data-line=\"0\">題</h1>")
             assertContains(preview, "data-img=\"0\"")
             assertContains(preview, "width:120px")
             assertFalse(preview.contains("<b>x</b>"))

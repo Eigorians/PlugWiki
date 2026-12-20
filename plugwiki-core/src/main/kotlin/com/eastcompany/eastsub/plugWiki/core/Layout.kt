@@ -445,6 +445,11 @@ internal suspend fun ApplicationCall.respondEditor(
                 hiddenInput(name = "base") { value = current?.let(PageMetaStore::hash) ?: "new" }
                 div("editor-toolbar") {
                     button(type = ButtonType.button, classes = "open-image-picker") { +"🖼 画像を貼る" }
+                    button(type = ButtonType.button, classes = "follow-caret") {
+                        title = "左でカーソルのある所を、右のプレビューで追いかけて色を付けます"
+                        attributes["aria-pressed"] = "true"
+                        +"📍 カーソルを追う"
+                    }
                     if (session != null) {
                         span("note paste-on") {
                             +"${session.player} として編集中（${session.expiresAt.format(DATE_TIME)} まで）。画像はコピー＆ペースト（Ctrl+V）かドラッグで貼れます。"

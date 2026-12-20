@@ -170,6 +170,7 @@ internal class InventoryGui(
             guis.forEachIndexed { i, g -> ids.putIfAbsent(g.title, "inv${i + 1}") }
             blocks.forEachIndexed { i, code ->
                 val block = InventoryBlock(guis[i], "inv${i + 1}", ids)
+                block.sourceSpans = code.sourceSpans
                 code.insertBefore(block)
                 val next = code.next
                 val part = block.parent as? PartBlock
@@ -200,6 +201,9 @@ internal class InventoryBlock(
 ) : CustomBlock() {
     /** 同じページの見出しの文字（絵文字を除く）→ id（`-> #見出し` のリンク先）。描く前に MarkdownRenderer が入れる */
     var headings: Map<String, String> = emptyMap()
+
+    /** 元の本文の何行目か（編集画面のプレビューだけ。data-line） */
+    var sourceLine: Int? = null
 }
 
 /** GUI から離れた場所（部品の枠の外）にある、その GUI の番号の説明（中に番号付きリストが 1 つ） */
@@ -230,7 +234,8 @@ internal class InventoryRenderer(
         val block = node as InventoryBlock
         val gui = block.gui
         out.line()
-        out.raw("""<div class="inv" id="${block.id}"><div class="inv-title">${esc(gui.title)}</div>""")
+        val line = block.sourceLine?.let { " data-line=\"$it\"" }.orEmpty()
+        out.raw("""<div class="inv" id="${block.id}"$line><div class="inv-title">${esc(gui.title)}</div>""")
         when (gui.kind) {
             InventoryGui.Kind.CHEST -> grid(block, gui.rows, 9)
             InventoryGui.Kind.HOPPER -> grid(block, gui.rows, 5)

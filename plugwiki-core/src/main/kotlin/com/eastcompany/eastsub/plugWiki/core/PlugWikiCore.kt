@@ -723,9 +723,14 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
 
     internal fun pageExists(path: String): Boolean = store.find(path) != null
 
-    /** 編集画面のプレビュー用。[path] があれば、その場所から見た `#part` の部品も入れる */
-    internal fun renderText(text: String, path: String? = null): MarkdownRenderer.Rendered =
-        renderer.render(Parts.expand(text, path) { store.read(it) }, takeTitle = true)
+    /**
+     * 編集画面のプレビュー用。[path] があれば、その場所から見た `#part` の部品も入れる。
+     * [lineMarks] なら、かたまりに元の本文の行の印（data-line）を付ける（カーソルのある所をプレビューで追いかける）
+     */
+    internal fun renderText(text: String, path: String? = null, lineMarks: Boolean = false): MarkdownRenderer.Rendered {
+        val (expanded, origin) = Parts.expandWithLines(text, path) { store.read(it) }
+        return renderer.render(expanded, takeTitle = true, lineOrigin = if (lineMarks) origin else null)
+    }
 
     /** ページを描く処理を流す先。同時に [WikiConfig.maxConcurrentRenders] 個までしか動かさない（待つ間はスレッドを塞がない） */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
