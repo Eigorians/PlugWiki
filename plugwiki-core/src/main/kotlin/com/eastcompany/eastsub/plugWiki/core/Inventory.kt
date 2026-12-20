@@ -286,6 +286,21 @@ internal class InventoryRenderer(
         out.raw("</div>")
     }
 
+    /**
+     * マスに出す絵文字。custom_model_data の文字まで付けた名前（`minecraft.name_tag.app_chat`）の絵が無ければ、
+     * 文字を外したアイテムの絵（`minecraft.name_tag` → ゲームの `name_tag`）にする
+     */
+    private fun iconName(item: String): String? {
+        if (emojiExists(item)) return item
+        if (item.count { it == '.' } < 2) return null
+        val base = item.substringBeforeLast('.')
+        return when {
+            emojiExists(base) -> base
+            base.startsWith("minecraft.") && emojiExists(base.removePrefix("minecraft.")) -> base.removePrefix("minecraft.")
+            else -> null
+        }
+    }
+
     private fun slot(block: InventoryBlock, s: InventoryGui.Slot?, big: Boolean = false, extra: String = "") {
         val cls = listOf("inv-slot", if (big) "big" else "", extra).filter { it.isNotEmpty() }.joinToString(" ")
         if (s == null) {
@@ -301,8 +316,9 @@ internal class InventoryRenderer(
         }
         val go = if (href != null) """ data-go="${esc(href)}" data-go-name="${esc(s.goto)}"""" else ""
         out.raw("""<div class="$cls${if (href != null) " go" else ""}"$n data-name="${esc(name)}"$go>""")
-        if (emojiExists(s.item)) {
-            out.raw("""<img src="${emojiUrl(s.item)}" alt=":${s.item}:" loading="lazy">""")
+        val icon = iconName(s.item)
+        if (icon != null) {
+            out.raw("""<img src="${emojiUrl(icon)}" alt=":${s.item}:" loading="lazy">""")
         } else {
             // 絵文字が無いアイテムは、名前の頭の文字だけ出す
             out.raw("""<span class="inv-missing">${esc(s.item.substringAfterLast('.').take(3))}</span>""")

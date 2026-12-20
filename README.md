@@ -128,6 +128,7 @@ Web で編集するには、まずマイクラで `/wiki edit`（プロキシで
 ### リソースパックのアイテム
 
 サーバーのリソースパックにあるアイテム（`assets/<名前空間>/items/<ID>.json`、`item_model` で使うもの）も絵文字にできます。書き方は `:名前空間.ID:` です（`casino:chips/red` → `:casino.chips.red:`）。
+見た目を `custom_model_data` の文字で分けているアイテムは、分けた先ごとに `:名前空間.ID.文字:` でも使えます（名札の `app_chat` → `:minecraft.name_tag.app_chat:`）。ゲームのアイテムを上書きしたものでも使えます。
 
 - `plugins/PlugWiki/resourcepacks` と `plugins/PlugWiki/addon` に入れた **`.zip`** を読みます（展開したフォルダは読みません）。フォルダが無ければ作ります。読む場所は `config.yml` の `resource-pack-dirs` で変えられます（上が優先。`[]` で無効）
 - `resourcepacks` は、シンボリックリンクでサーバーのリソースパックの zip がある場所につないでも構いません

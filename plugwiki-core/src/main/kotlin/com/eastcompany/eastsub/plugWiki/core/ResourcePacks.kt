@@ -27,6 +27,12 @@ internal class PackSource(val path: Path) {
         z.getInputStream(e).use { it.readBytes() }
     }
 
+    /** 指定の形に合うファイルを、zip を 1 回開くだけでまとめて読む（パスと中身） */
+    fun readAll(match: (String) -> Boolean): List<Pair<String, ByteArray>> = ZipFile(path.toFile()).use { z ->
+        z.entries().asSequence().filter { !it.isDirectory && match(it.name) }
+            .map { e -> e.name to z.getInputStream(e).use { it.readBytes() } }.toList()
+    }
+
     /** `assets/` の下のファイルの一覧（相対パス） */
     fun list(): List<String> = ZipFile(path.toFile()).use { z ->
         z.entries().asSequence().filter { !it.isDirectory && it.name.startsWith("assets/") }.map { it.name }.toList()
@@ -53,6 +59,9 @@ internal class PackSource(val path: Path) {
  * リソースパックのアイテム（`assets/<名前空間>/items/<ID>.json`）を絵文字にする。
  *
  * - 絵文字の名前は `<名前空間>.<ID>`（`casino:chips/red` → `:casino.chips.red:`）。minecraft の名前空間は、ゲームの絵文字のまま（パックで変えない）
+ * - 見た目を `custom_model_data` の文字（`strings`）で分けているアイテムは、分けた先ごとにも絵文字を作る:
+ *   `<名前空間>.<ID>.<when の文字>`（`minecraft:name_tag` の `app_chat` → `:minecraft.name_tag.app_chat:`）。
+ *   ゲームのアイテムを上書きしたもの（minecraft の名前空間）でも、分けた先の分は作る
  * - 起動時は別のスレッドで、名前の一覧を作ってから全部の絵を用意する（保存した絵があれば描かない）。終わったら [onReady] を呼ぶ
  * - 絵は描いたら `cacheDir` に保存し、次からはそれを使う
  * - 保存場所はパックの中身から作った値ごとに分けるので、パックが変わったら描き直す（古い絵は消す）
@@ -69,7 +78,8 @@ class ResourcePackEmoji(
 ) {
     private val cacheRoot: Path = cacheDir.toAbsolutePath().normalize()
 
-    private class Entry(val pack: PackSource, val namespace: String, val id: String)
+    /** [case] は custom_model_data の文字で分けた先（無ければアイテムのふだんの見た目） */
+    private class Entry(val pack: PackSource, val namespace: String, val id: String, val case: String? = null)
 
     @Volatile
     private var packs: List<PackSource> = emptyList()
@@ -129,21 +139,27 @@ class ResourcePackEmoji(
             runCatching { PackSource.scan(d) }.getOrElse { log.warn("リソースパックのフォルダを読めませんでした: {}", d, it); emptyList() }
         }
         val map = LinkedHashMap<String, Entry>()
+        // 分けた先の絵文字は、本物のアイテムの名前とぶつかったら本物を優先するので、後で足す
+        val cases = LinkedHashMap<String, Entry>()
         val prints = ArrayList<String>()
         for (pack in found) {
             try {
                 prints += pack.fingerprint()
-                for (rel in pack.list()) {
-                    val m = ITEM.matchEntire(rel) ?: continue
-                    val (ns, id) = m.destructured
-                    if (ns == "minecraft") continue
-                    val name = "$ns.${id.replace('/', '.')}"
-                    if (EmojiName.matches(name)) map.putIfAbsent(name, Entry(pack, ns, id))
+                for ((rel, bytes) in pack.readAll { ITEM.matches(it) }) {
+                    val (ns, id) = ITEM.matchEntire(rel)!!.destructured
+                    val base = "$ns.${id.replace('/', '.')}"
+                    if (ns != "minecraft" && EmojiName.matches(base)) map.putIfAbsent(base, Entry(pack, ns, id))
+                    val whens = runCatching { ItemModelRenderer.customModelDataCases(bytes) }.getOrDefault(emptyList())
+                    for (w in whens) {
+                        val name = "$base.$w"
+                        if (EmojiName.matches(name)) cases.putIfAbsent(name, Entry(pack, ns, id, w))
+                    }
                 }
             } catch (e: Exception) {
                 log.warn("リソースパックを読めませんでした: {}", pack.path, e)
             }
         }
+        cases.forEach { (k, v) -> map.putIfAbsent(k, v) }
         packs = found
         failed.clear()
         index = map
@@ -182,7 +198,7 @@ class ResourcePackEmoji(
         synchronized(renderLocks.computeIfAbsent(name) { Any() }) {
             if (target.exists()) return target
             val img = try {
-                ItemModelRenderer(Lookup()).render(entry.namespace, entry.id)
+                ItemModelRenderer(Lookup()).render(entry.namespace, entry.id, entry.case)
             } catch (e: Exception) {
                 log.debug("リソースパックのアイテムを描けませんでした: {}", name, e)
                 null

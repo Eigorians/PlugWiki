@@ -137,6 +137,49 @@ class ResourcePackTest {
         return img.getRGB(img.width / 2, img.height / 2)
     }
 
+    /** custom_model_data の文字で見た目を分けたアイテムは、分けた先ごとにも絵文字になる（スマホのアプリのアイコンなど） */
+    @Test
+    fun customModelDataCasesBecomeEmoji() {
+        val dir = Files.createTempDirectory("plugwiki-cmd")
+        val zip = dir.resolve("phone.zip")
+        fun model(m: String) = """{"type":"minecraft:model","model":"$m"}"""
+        fun app(name: String) = """{"type":"minecraft:select","property":"minecraft:custom_model_data","index":1,
+            "cases":[{"when":"badge_1","model":{"type":"minecraft:composite","models":[${model("smartphone:item/app/$name")},${model("smartphone:item/badge_1")}]}}],
+            "fallback":${model("smartphone:item/app/$name")}}"""
+        ZipOutputStream(Files.newOutputStream(zip)).use { z ->
+            fun put(name: String, bytes: ByteArray) { z.putNextEntry(ZipEntry(name)); z.write(bytes); z.closeEntry() }
+            // ゲームの名札を上書きして、文字ごとにアプリのアイコンにする
+            put("assets/minecraft/items/name_tag.json", """{"model":{"type":"minecraft:select","property":"minecraft:custom_model_data","index":0,
+                "cases":[{"when":"app_chat","model":${app("chat")}},{"when":["app_phone","app_call"],"model":${app("phone")}},{"when":"App_Bad","model":${app("chat")}}],
+                "fallback":${model("minecraft:item/name_tag")}}}""".toByteArray())
+            // 独自のアイテムなら、ふだんの見た目も絵文字になる
+            put("assets/smartphone/items/phone.json", """{"model":{"type":"minecraft:select","property":"minecraft:custom_model_data",
+                "cases":[{"when":"red","model":${model("smartphone:item/app/chat")}}],"fallback":${model("smartphone:item/app/phone")}}}""".toByteArray())
+            // 本物のアイテムと名前がぶつかったら、本物が優先
+            put("assets/smartphone/items/phone/red.json", """{"model":${model("smartphone:item/app/phone")}}""".toByteArray())
+            for ((n, c) in listOf("chat" to 0xFFE01030.toInt(), "phone" to 0xFF2040E0.toInt())) {
+                put("assets/smartphone/models/item/app/$n.json", """{"parent":"item/generated","textures":{"layer0":"smartphone:item/app/$n"}}""".toByteArray())
+                put("assets/smartphone/textures/item/app/$n.png", png(c))
+            }
+            put("assets/smartphone/models/item/badge_1.json", """{"parent":"item/generated","textures":{"layer0":"smartphone:item/badge_1"}}""".toByteArray())
+            val badge = BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB).apply { setRGB(15, 0, 0xFFFFFF00.toInt()) }
+            put("assets/smartphone/textures/item/badge_1.png", ByteArrayOutputStream().also { ImageIO.write(badge, "png", it) }.toByteArray())
+        }
+        val packs = ResourcePackEmoji(listOf(zip), dir.resolve("cache"), NOPLogger.NOP_LOGGER)
+        packs.scan()
+        assertEquals(
+            listOf("minecraft.name_tag.app_call", "minecraft.name_tag.app_chat", "minecraft.name_tag.app_phone", "smartphone.phone", "smartphone.phone.red"),
+            packs.names(),
+        )
+        assertFalse(packs.has("minecraft.name_tag"), "ゲームのアイテムのふだんの見た目は、ゲームの絵文字のまま")
+        // 分けた先の見た目（2 段目のバッジは付けない、ふだんの見た目）
+        assertEquals(0xFFE01030.toInt(), color(assertNotNull(packs.file("minecraft.name_tag.app_chat"))))
+        assertEquals(0xFF2040E0.toInt(), color(assertNotNull(packs.file("minecraft.name_tag.app_call"))))
+        assertEquals(0xFF2040E0.toInt(), color(assertNotNull(packs.file("smartphone.phone"))))
+        // phone/red という本物のアイテムがあるので、そちらの見た目（青）
+        assertEquals(0xFF2040E0.toInt(), color(assertNotNull(packs.file("smartphone.phone.red"))))
+    }
+
     @Test
     fun indexesOnlyZips() {
         val (base, main, extra) = setup()
