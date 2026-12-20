@@ -11,6 +11,7 @@ import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.request.path
 import io.ktor.server.request.receiveChannel
 import io.ktor.utils.io.jvm.javaio.toInputStream
+import io.ktor.utils.io.writeFully
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
@@ -68,6 +69,7 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
     val pageLimit = RateLimiter(wiki.config.rateLimitPerMinute)
     val previewLimit = RateLimiter(wiki.config.previewLimitPerMinute)
     val downloadLimit = RateLimiter(wiki.config.downloadLimitPerMinute)
+    val tokenUses = TokenUses()
 
     // IP ごとの回数制限。画像・CSS・JS と、API キー付きのプラグインからの通信は数えない
     intercept(ApplicationCallPipeline.Plugins) {
@@ -328,15 +330,76 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
         get("${DownloadStore.PREFIX}{name...}") {
             val name = call.parameters.getAll("name").orEmpty().joinToString("/")
             val file = wiki.downloadStore().file(name) ?: return@get call.respond(HttpStatusCode.NotFound)
-            if (!downloadLimit.tryAcquire(call.clientIp())) return@get call.respondTooMany()
-            wiki.downloadStore().get(name)?.let { call.response.headers.append(HttpHeaders.ETag, "\"${it.sha1}\"") }
+            // 一時的な URL か確かめる（期限・回数・署名）
+            val token = call.request.queryParameters[DownloadToken.PARAM]
+            var player: java.util.UUID? = null
+            if (token != null || wiki.config.downloadRequireToken) {
+                if (token == null) return@get call.respond(HttpStatusCode.Forbidden, "この zip は、サーバーに入ったときに配られる URL でしか落とせません")
+                when (val c = DownloadToken.check(wiki.config.apiKey, name, token)) {
+                    is DownloadToken.Check.Bad -> {
+                        wiki.log.info("ダウンロードを断りました（{}）: {} {}", c.reason, name, call.clientIp())
+                        return@get call.respond(HttpStatusCode.Forbidden, c.reason)
+                    }
+                    is DownloadToken.Check.Ok -> {
+                        if (!tokenUses.tryUse(c)) {
+                            wiki.log.info("ダウンロードを断りました（回数を使い切った URL）: {} プレイヤー {}", name, c.player ?: "-")
+                            return@get call.respond(HttpStatusCode.Forbidden, "この URL は、決められた回数を使い切りました")
+                        }
+                        player = c.player
+                    }
+                }
+            }
+            // 同じ IP が同じ zip を続けて落とすのを止める（ほかの zip は別に数える）
+            if (!downloadLimit.tryAcquire(call.clientIp() + "|" + name)) return@get call.respondTooMany()
+            val entry = wiki.downloadStore().get(name)
+            entry?.let { call.response.headers.append(HttpHeaders.ETag, "\"${it.sha1}\"") }
             call.response.headers.append(HttpHeaders.ContentDisposition, "attachment; filename=\"${name.substringAfterLast('/')}\"")
             call.response.headers.append(HttpHeaders.CacheControl, "no-cache")
-            call.respond(io.ktor.server.http.content.LocalPathContent(file, ContentType.Application.Zip))
+            if (player == null || entry == null) return@get call.respond(io.ktor.server.http.content.LocalPathContent(file, ContentType.Application.Zip))
+            // プレイヤーの URL なら、送り終えた（切れた）ことを記録して、プラグインに知らせる
+            call.respond(TrackedFileContent(file) { completed, bytes -> wiki.recordDownload(name, player, entry.sha1, completed, bytes) })
+        }
+
+        // 独立サーバーの管理（中継モードのサーバーの /plugwiki remote ... から）
+        route("/api/admin") {
+            get("status") {
+                if (!call.authorized(wiki)) return@get call.respond(HttpStatusCode.Unauthorized)
+                call.respondAdmin(wiki, "status")
+            }
+            post("{action}") {
+                if (!call.authorized(wiki)) return@post call.respond(HttpStatusCode.Unauthorized)
+                val action = call.parameters["action"].orEmpty()
+                if (action == "status" || action !in RemoteAdmin.ACTIONS) return@post call.respond(HttpStatusCode.NotFound)
+                call.respondAdmin(wiki, action)
+            }
         }
 
         // 中継モードのサーバーから、プラグインの zip を受け取る
         route("/api/downloads") {
+            // 中継モードのサーバーが、自分の zip が落とされた知らせを取りに来る
+            get("events") {
+                if (!call.authorized(wiki)) return@get call.respond(HttpStatusCode.Unauthorized)
+                val server = call.request.queryParameters["server"].orEmpty()
+                val after = call.request.queryParameters["after"]?.toLongOrNull() ?: 0
+                val (next, list) = wiki.downloadEvents.since(server, after)
+                val json = buildJsonObject {
+                    put("epoch", wiki.downloadEvents.epoch)
+                    put("next", next)
+                    put("events", buildJsonArray {
+                        for (en in list) addJsonObject {
+                            val e = en.event
+                            put("server", e.server)
+                            put("name", e.name)
+                            put("player", e.player.toString())
+                            put("sha1", e.sha1)
+                            put("completed", e.completed)
+                            put("bytes", e.bytes)
+                            put("at", e.at.toString())
+                        }
+                    })
+                }
+                call.respondText(json.toString(), ContentType.Application.Json)
+            }
             get {
                 if (!call.authorized(wiki)) return@get call.respond(HttpStatusCode.Unauthorized)
                 val json = buildJsonArray { wiki.listDownloads().forEach { add(downloadJson(it)) } }
@@ -602,6 +665,63 @@ private fun downloadJson(d: com.eastcompany.eastsub.plugWiki.api.DownloadInfo) =
 }
 
 private fun ApplicationCall.clientIp(): String = request.origin.remoteAddress
+
+/** ファイルを送り、最後まで送れたか（途中で切れたか）を [done] に知らせる */
+private class TrackedFileContent(
+    private val file: java.nio.file.Path,
+    private val done: (completed: Boolean, bytes: Long) -> Unit,
+) : io.ktor.http.content.OutgoingContent.WriteChannelContent() {
+    override val contentType: ContentType = ContentType.Application.Zip
+    override val contentLength: Long = java.nio.file.Files.size(file)
+
+    override suspend fun writeTo(channel: io.ktor.utils.io.ByteWriteChannel) {
+        var sent = 0L
+        var completed = false
+        try {
+            withContext(Dispatchers.IO) { java.nio.file.Files.newInputStream(file) }.use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = withContext(Dispatchers.IO) { input.read(buf) }
+                    if (n < 0) break
+                    channel.writeFully(buf, 0, n)
+                    sent += n
+                }
+                channel.flush()
+                completed = true
+            }
+        } finally {
+            done(completed, sent)
+        }
+    }
+}
+
+/** 管理の操作を呼んで、{"ok": …, "lines": [...]} で返す */
+private suspend fun ApplicationCall.respondAdmin(wiki: PlugWikiCore, action: String) {
+    val admin = wiki.remoteAdmin
+        ?: return respondAdminLines(HttpStatusCode.NotFound, false, listOf(RemoteAdmin.NOT_STANDALONE))
+    try {
+        val lines = withContext(Dispatchers.IO) {
+            when (action) {
+                "status" -> admin.status()
+                "reload" -> admin.reload()
+                "restart" -> admin.restart()
+                "update" -> admin.update()
+                else -> admin.rollback()
+            }
+        }
+        respondAdminLines(HttpStatusCode.OK, true, lines)
+    } catch (e: IllegalStateException) {
+        respondAdminLines(HttpStatusCode.Conflict, false, listOf(e.message ?: e.toString()))
+    }
+}
+
+private suspend fun ApplicationCall.respondAdminLines(status: HttpStatusCode, ok: Boolean, lines: List<String>) {
+    val json = buildJsonObject {
+        put("ok", ok)
+        put("lines", buildJsonArray { lines.forEach { add(it) } })
+    }
+    respondText(json.toString(), ContentType.Application.Json, status)
+}
 
 private suspend fun ApplicationCall.respondTooMany() {
     response.headers.append(HttpHeaders.RetryAfter, "60")

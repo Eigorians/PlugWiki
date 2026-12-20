@@ -64,6 +64,14 @@ class PlugWikiPaper : JavaPlugin() {
         })
     }
 
+    /** /plugwiki remote：メインの Wiki（独立サーバー）と通信するので非同期で */
+    fun remoteReport(action: String, done: (List<com.eastcompany.eastsub.plugWiki.core.PlugWikiNode.ReportLine>) -> Unit) {
+        server.scheduler.runTaskAsynchronously(this, Runnable {
+            val lines = wiki.remoteReport(action)
+            server.scheduler.runTask(this, Runnable { done(lines) })
+        })
+    }
+
     /** /plugwiki revert：荒らしの編集をまとめて戻す。ページを読み書きするので非同期で */
     fun revertPlayer(player: String, hours: Long, by: String, apply: Boolean, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.RevertResult) -> Unit) {
         server.scheduler.runTaskAsynchronously(this, Runnable {
@@ -153,6 +161,7 @@ class PlugWikiPaper : JavaPlugin() {
             downloadsDir = dataFolder.toPath().resolve(c.getString("downloads-dir", "downloads")!!),
             maxDownloadMb = c.getInt("max-download-size-mb", 100),
             downloadLimitPerMinute = c.getInt("download-limit-per-minute", 10),
+            downloadRequireToken = c.getBoolean("download-require-token", true),
         )
     }
 

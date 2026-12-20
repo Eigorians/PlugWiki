@@ -11,6 +11,7 @@ import net.kyori.adventure.text.format.TextDecoration
  * /vwiki          … Wiki の URL を表示（誰でも）
  * /vwiki status   … 起動状態とページ数（plugwiki.admin）
  * /vwiki reload   … config.yml を読み直して再起動（plugwiki.admin）
+ * /vwiki remote <status|reload|restart|update|rollback> … メインの Wiki が独立サーバーなら、状態を見る・読み直す・起動し直す・最新のリリースに替える・1 つ前に戻す（plugwiki.admin）
  * /vwiki edit   … Web で編集できるようにするリンクを出す。開いたブラウザーで、保存がそのまま自分の名前で反映される（plugwiki.edit）
  * /vwiki revert <プレイヤー> [時間] [confirm] … その人が Web で書いた編集をまとめて戻す（plugwiki.admin。confirm なしは確認だけ）
  * /vwiki logout <プレイヤー> … その人の Web で編集する許可を全部やめる（plugwiki.admin）
@@ -47,6 +48,15 @@ class PlugWikiCommand(private val plugin: PlugWikiVelocity) : SimpleCommand {
                         l.url?.let { u -> msg = msg.append(Component.text(" [ダウンロード]", NamedTextColor.AQUA).clickEvent(ClickEvent.openUrl(u))) }
                         sender.sendMessage(msg)
                     }
+                }
+            }
+
+            "remote" -> {
+                if (!sender.hasPermission(ADMIN)) return sender.sendMessage(NO_PERMISSION)
+                val action = args.getOrNull(1)?.lowercase().orEmpty().ifEmpty { "status" }
+                if (action != "status") sender.sendMessage(Component.text("メインの Wiki に頼んでいます…", NamedTextColor.GRAY))
+                plugin.remoteReport(action) { lines ->
+                    lines.forEach { l -> sender.sendMessage(Component.text(l.text, if (l.ok) NamedTextColor.GRAY else NamedTextColor.RED)) }
                 }
             }
 
@@ -123,7 +133,7 @@ class PlugWikiCommand(private val plugin: PlugWikiVelocity) : SimpleCommand {
                 }
             }
 
-            else -> sender.sendMessage(Component.text("使い方: /vwiki [edit|image <名前> <URL>|status|downloads|reload|revert <プレイヤー>|logout <プレイヤー>]", NamedTextColor.RED))
+            else -> sender.sendMessage(Component.text("使い方: /vwiki [edit|image <名前> <URL>|status|downloads|reload|remote <status|reload|restart|update|rollback>|revert <プレイヤー>|logout <プレイヤー>]", NamedTextColor.RED))
         }
     }
 
@@ -146,11 +156,14 @@ class PlugWikiCommand(private val plugin: PlugWikiVelocity) : SimpleCommand {
 
     override fun suggest(invocation: SimpleCommand.Invocation): List<String> {
         val args = invocation.arguments()
+        if (args.size == 2 && args[0].equals("remote", true) && invocation.source().hasPermission(ADMIN)) {
+            return com.eastcompany.eastsub.plugWiki.core.RemoteAdmin.ACTIONS.filter { it.startsWith(args[1].lowercase()) }
+        }
         if (args.size > 1) return emptyList()
         val prefix = args.firstOrNull().orEmpty().lowercase()
         val src = invocation.source()
         val subs = buildList {
-            if (src.hasPermission(ADMIN)) addAll(listOf("status", "downloads", "reload", "revert", "logout"))
+            if (src.hasPermission(ADMIN)) addAll(listOf("status", "downloads", "reload", "remote", "revert", "logout"))
             // Velocity には default: true の仕組みが無いので、権限の設定が無い人（UNDEFINED）も使える
             if (src.getPermissionValue(EDIT) != com.velocitypowered.api.permission.Tristate.FALSE) addAll(listOf("edit", "image"))
         }

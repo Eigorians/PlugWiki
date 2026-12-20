@@ -54,6 +54,8 @@ data class WikiConfig(
     val maxDownloadMb: Int = 100,
     /** 1 つの IP から 1 分間に受け付ける zip のダウンロードの数。0 で制限しない */
     val downloadLimitPerMinute: Int = 10,
+    /** 配る zip は、プラグインが出した一時的な URL（downloadUrl）でしか落とせないようにする */
+    val downloadRequireToken: Boolean = true,
     /** このサーバーの ID。配る zip の置き場（`サーバー ID/プラグイン名/…`）に使い、どのサーバーが送ったかを見分ける */
     val serverId: String = "main",
 ) {

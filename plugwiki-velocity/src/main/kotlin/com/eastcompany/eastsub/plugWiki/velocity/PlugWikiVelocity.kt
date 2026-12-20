@@ -60,6 +60,11 @@ class PlugWikiVelocity @Inject constructor(
     override fun fileUrl(path: String): String = wiki.fileUrl(path)
     override fun putDownload(name: String, file: Path) = wiki.putDownload(name, file)
     override fun getDownload(name: String) = wiki.getDownload(name)
+    override fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration): String = wiki.downloadUrl(name, maxUses, validFor)
+    override fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration, player: java.util.UUID?): String =
+        wiki.downloadUrl(name, maxUses, validFor, player)
+    override fun addDownloadListener(listener: java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>) = wiki.addDownloadListener(listener)
+    override fun removeDownloadListener(listener: java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>) = wiki.removeDownloadListener(listener)
     override fun deleteDownload(name: String): Boolean = wiki.deleteDownload(name)
     override fun listDownloads() = wiki.listDownloads()
 
@@ -91,6 +96,11 @@ class PlugWikiVelocity @Inject constructor(
     /** /vwiki downloads：中継モードは通信するので、別スレッドで実行する */
     fun downloadReport(done: (List<com.eastcompany.eastsub.plugWiki.core.PlugWikiNode.ReportLine>) -> Unit) {
         proxy.scheduler.buildTask(this, Runnable { done(wiki.downloadReport()) }).schedule()
+    }
+
+    /** /vwiki remote：メインの Wiki（独立サーバー）と通信するので、別スレッドで */
+    fun remoteReport(action: String, done: (List<com.eastcompany.eastsub.plugWiki.core.PlugWikiNode.ReportLine>) -> Unit) {
+        proxy.scheduler.buildTask(this, Runnable { done(wiki.remoteReport(action)) }).schedule()
     }
 
     /** /vwiki revert：ページを読み書きするので、別スレッドで実行する */
@@ -187,6 +197,7 @@ class PlugWikiVelocity @Inject constructor(
             downloadsDir = dataDir.resolve(str("downloads-dir", "downloads")),
             maxDownloadMb = int("max-download-size-mb", 100),
             downloadLimitPerMinute = int("download-limit-per-minute", 10),
+            downloadRequireToken = bool("download-require-token", true),
         )
     }
 

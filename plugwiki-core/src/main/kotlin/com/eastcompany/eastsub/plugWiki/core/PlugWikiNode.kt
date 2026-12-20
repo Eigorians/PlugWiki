@@ -24,10 +24,13 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
 
     val relay: RelayWiki? get() = current as? RelayWiki
 
+    /** 落とされた知らせを受け取るプラグイン（設定を読み直して中身が替わっても、付け直す） */
+    private val downloadListeners = java.util.concurrent.CopyOnWriteArrayList<java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>>()
+
     private fun create(c: WikiConfig): PlugWikiApi = when (c.mode) {
         WikiConfig.Mode.SERVER -> PlugWikiCore(c, log)
         WikiConfig.Mode.RELAY -> RelayWiki(c.relayUrl, c.apiKey, log, c.relayRetrySeconds, c.publicUrl, c.serverId)
-    }
+    }.also { api -> downloadListeners?.forEach(api::addDownloadListener) }
 
     @Synchronized
     fun start() {
@@ -109,6 +112,22 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     /** `/plugwiki downloads` の 1 行（[url] があればクリックで開ける） */
     data class ReportLine(val text: String, val url: String? = null, val ok: Boolean = true)
 
+    /**
+     * `/plugwiki remote <操作>`：メインの Wiki が独立サーバーなら、その状態を見たり、読み直し・起動し直し・更新をしたりする。
+     * 中継モードは通信するので、メインスレッドで呼ばない
+     */
+    fun remoteReport(action: String): List<ReportLine> {
+        if (action !in RemoteAdmin.ACTIONS) {
+            return listOf(ReportLine("使い方: remote <${RemoteAdmin.ACTIONS.joinToString("|")}>", ok = false))
+        }
+        // このサーバー自身がメインの Wiki なら、独立サーバーにはつながっていない
+        val r = relay ?: return listOf(
+            ReportLine("このサーバーがメインの Wiki です（独立サーバーにはつながっていません）。設定の読み直しは reload を使ってください", ok = false),
+        )
+        val (ok, lines) = r.remoteAdmin(action)
+        return lines.map { ReportLine(it, ok = ok) }
+    }
+
     /** `/plugwiki downloads`：配っている zip と、どこから配っているか（中継モードは通信するので、メインスレッドで呼ばない） */
     fun downloadReport(): List<ReportLine> {
         val from = if (relay != null) "メインの Wiki（${relay!!.baseUrl}）" else "このサーバー"
@@ -131,7 +150,7 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
                 for ((plugin, files) in ofServer.groupBy { it.name.substringBefore('/') }) {
                     add(ReportLine("  [$plugin]"))
                     for (d in files) {
-                        add(ReportLine("    ${d.name.substringAfter('/')}  ${sizeLabel(d.size)}  SHA-1 ${d.sha1.take(12)}  ${time.format(d.updatedAt)} 更新", d.url))
+                        add(ReportLine("    ${d.name.substringAfter('/')}  ${sizeLabel(d.size)}  SHA-1 ${d.sha1.take(12)}  ${time.format(d.updatedAt)} 更新", adminUrl(d)))
                     }
                 }
             }
@@ -160,6 +179,27 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     override fun fileUrl(path: String): String = current.fileUrl(path)
     override fun putDownload(name: String, file: java.nio.file.Path) = current.putDownload(name, file)
     override fun getDownload(name: String) = current.getDownload(name)
+    override fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration): String = current.downloadUrl(name, maxUses, validFor)
+    override fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration, player: java.util.UUID?): String =
+        current.downloadUrl(name, maxUses, validFor, player)
+
+    override fun addDownloadListener(listener: java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>) {
+        downloadListeners.addIfAbsent(listener)
+        current.addDownloadListener(listener)
+    }
+
+    override fun removeDownloadListener(listener: java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>) {
+        downloadListeners.remove(listener)
+        current.removeDownloadListener(listener)
+    }
+
+    /** 管理者がクリックして落とす URL（ほかのサーバーの zip も） */
+    private fun adminUrl(d: com.eastcompany.eastsub.plugWiki.api.DownloadInfo): String {
+        val full = d.server + "/" + d.name
+        return core?.signedDownloadUrl(full, DownloadToken.DEFAULT_USES, DownloadToken.DEFAULT_VALID)
+            ?: relay?.signedDownloadUrl(full, DownloadToken.DEFAULT_USES, DownloadToken.DEFAULT_VALID)
+            ?: d.url
+    }
     override fun deleteDownload(name: String): Boolean = current.deleteDownload(name)
     override fun listDownloads() = current.listDownloads()
 

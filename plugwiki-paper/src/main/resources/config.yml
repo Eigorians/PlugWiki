@@ -66,8 +66,12 @@ max-concurrent-renders: 2
 # 置き場（プラグインフォルダからの相対パス。絶対パスも書ける）と、1 つあたりの上限（MB）
 downloads-dir: downloads
 max-download-size-mb: 100
-# 1 つの IP から 1 分間にダウンロードできる数（くり返しダウンロードで回線を埋められないように）。0 で制限しない
+# 1 つの IP が、同じ zip を 1 分間にダウンロードできる数（くり返しダウンロードで回線を埋められないように）。0 で制限しない
+# ほかの zip は別に数えるので、パックをいくつも落としても引っかからない
 download-limit-per-minute: 10
+# 配る zip は、プラグインがプレイヤーに出した一時的な URL（回数と期限つき）でしか落とせないようにする
+# false にすると、/dl/ の URL を知っていれば誰でも落とせる
+download-require-token: true
 
 # atwiki の記事メニューを定期的に取り込んで _menu.md に書き込む（空なら取り込まない）
 # メニュー用のページ（例: https://w.atwiki.jp/xxx/pages/2.html）か、メニューが表示されている普通のページの URL

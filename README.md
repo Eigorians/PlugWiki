@@ -39,7 +39,8 @@
 | `rate-limit-per-minute` | 120 | 1 つの IP から 1 分間に開けるページの数。画像・CSS・JS と、API キー付きのプラグインの通信は数えない |
 | `preview-limit-per-minute` | 60 | 1 つの IP から 1 分間にできる、編集画面のプレビューと保存の数 |
 | `max-concurrent-renders` | 2 | ページを同時にいくつまで描くか。アクセスが集中しても、CPU はこの数のコアまでしか使わない |
-| `download-limit-per-minute` | 10 | 1 つの IP から 1 分間にダウンロードできる zip の数（`/dl/`） |
+| `download-limit-per-minute` | 10 | 1 つの IP が、同じ zip を 1 分間にダウンロードできる数（`/dl/`。ほかの zip は別に数える） |
+| `download-require-token` | true | 配る zip は、プラグインが出した一時的な URL（`downloadUrl`）でしか落とせない |
 
 どれも 0 で制限しません。超えたアクセスには `429`（1 分ほど待ってね）を返します。
 
@@ -47,36 +48,54 @@
 
 ## マイクラと切り離して動かす
 
-Wiki を Paper の外で、別のプロセスとして動かせます。Wiki が重くなったり落ちたりしても、マイクラを巻き込みません。メモリと CPU にも上限を付けられます。
+Wiki を Paper の外で、別のプロセス（独立サーバー）として動かせます。Wiki が重くなったり落ちたりしても、マイクラを巻き込みません。メモリと CPU にも上限を付けられます。
 
-1. **Wiki 本体**：`./gradlew :plugwiki-standalone:installDist` で、`plugwiki-standalone/build/install/plugwiki-standalone/` に起動スクリプト（`bin/plugwiki-standalone`）ができます。設定は環境変数で渡します（`Main.kt` の先頭に一覧）。
-   - 既定でメモリは 1GB（`-Xmx1g`）、CPU は 2 コア分（`-XX:ActiveProcessorCount=2`）です。変えるときは `JAVA_OPTS="-Xmx2g"` のように渡します。
+1. **Wiki 本体**：リリースの `PlugWiki-Standalone.jar`（または `./gradlew :plugwiki-standalone:shadowJar` で作る `plugwiki-standalone/build/libs/PlugWiki-Standalone.jar`）を置き、`java -Xmx1g -XX:ActiveProcessorCount=2 -jar PlugWiki-Standalone.jar` で起動します。
+   - メモリは 1GB（`-Xmx1g`）、CPU は 2 コア分（`-XX:ActiveProcessorCount=2`）を目安にします。
+   - 設定は、起動した場所の `plugwiki.properties` に書きます。初回起動時に、書ける項目の説明つきの雛形ができます。API キーが空なら、作って書き足します。環境変数でも同じ名前で書けて、両方にあればファイルが勝ちます（`PLUGWIKI_CONFIG` でファイルの場所を変えられます）。
    - データは、今の `plugins/PlugWiki/` の `pages` と `files` を、`PLUGWIKI_DIR` と `PLUGWIKI_FILES_DIR` で指した場所に移します。
 2. **Paper 側**：PlugWiki の `config.yml` を `mode: relay` にし、`relay-url` に Wiki 本体の URL（例: `http://127.0.0.1:8090`）、`api-key` に Wiki 本体の `PLUGWIKI_API_KEY` を書きます。プラグインからのページと `/wiki edit` のリンクは、Wiki 本体に送られます。
 
-Linux では systemd で動かすと、OS で上限を確実に付けられます。
+Linux では systemd で動かします。OS で上限を確実に付けられ、下の `remote restart` / `update` / `rollback` で止めたときに起動し直してくれます。
 
 ```ini
 # /etc/systemd/system/plugwiki.service
 [Service]
-# マイクラのファイルを書き換えられないユーザーで動かす
+# マイクラのファイルを書き換えられないユーザーで動かす（jar の入れ替えのため、/srv/plugwiki には書けるようにする）
 User=plugwiki
 WorkingDirectory=/srv/plugwiki
-Environment=PLUGWIKI_PORT=8090 PLUGWIKI_DIR=/srv/plugwiki/pages PLUGWIKI_FILES_DIR=/srv/plugwiki/files
-# PLUGWIKI_API_KEY=... を書いたファイル（ほかの人が読めないようにする）
-EnvironmentFile=/srv/plugwiki/secret.env
-ExecStart=/srv/plugwiki/app/bin/plugwiki-standalone
+# 設定は /srv/plugwiki/plugwiki.properties に書く（API キーが入るので、ほかの人が読めないようにする）
+ExecStart=/usr/bin/java -Xmx1g -XX:ActiveProcessorCount=2 -jar /srv/plugwiki/PlugWiki-Standalone.jar
 # メモリの上限（超えたら Wiki だけが止まる）
 MemoryMax=1500M
 # CPU は 2 コア分まで
 CPUQuota=200%
 # CPU の取り合いではマイクラを優先する
 Nice=10
-Restart=on-failure
+# 止まったら（remote restart / update / rollback も）起動し直す
+Restart=always
+RestartSec=3
 
 [Install]
 WantedBy=multi-user.target
 ```
+
+### マイクラから管理する（`/plugwiki remote`）
+
+中継モードの Paper（Velocity は `/vwiki remote`）から、独立サーバーを管理できます。権限は `plugwiki.admin` で、API キーを付けて頼むので、新しい設定は要りません。
+
+| コマンド | 独立サーバーで起きること |
+|:--|:--|
+| `/plugwiki remote status` | 版、動いている時間、メモリ、ページ数、最新のリリース、前の版が残っているか |
+| `/plugwiki remote reload` | `plugwiki.properties` を読み直し、Web サーバーだけを立ち上げ直す（プロセスは止めない。数秒） |
+| `/plugwiki remote restart` | プロセスを終わらせ、systemd に起動し直してもらう |
+| `/plugwiki remote update` | GitHub の最新のリリースの `PlugWiki-Standalone.jar` に入れ替えて、起動し直す |
+| `/plugwiki remote rollback` | 1 つ前の jar（`PlugWiki-Standalone.old.jar`）に戻して、起動し直す。もう一度すると戻した先から戻る |
+
+- `update` は、`a-server-dev/PlugWiki`（`PLUGWIKI_UPDATE_REPO` で変えられる）の最新のリリースだけを取り、GitHub が出す SHA-256 と合うときだけ入れ替えます。API キーを知っている人でも、公式のリリース以外のプログラムは入れられません。リリース前の版を試すときは、jar を手で置いて `remote restart` します。
+- `restart` / `update` / `rollback` は、systemd で動いているときだけ使えます（止めると止まったままになるため）。Docker の restart などで起動し直すなら、`PLUGWIKI_SUPERVISED=true` にします。起動して 1 分たつまでは断ります（起動し直しのくり返しを防ぐ）。
+- 1 つの jar で動いていないとき（`installDist` や `gradlew run`）は、`update` と `rollback` は使えません。
+- Paper / Velocity の中で動く Wiki には効きません。そちらは `/plugwiki reload` を使います。
 
 ## ページの置き方
 
@@ -136,6 +155,8 @@ wiki.putPage("ショップ", buildShopMarkdown()); // MyPlugin/ショップ。�
 | `putFile(path, data)` | 画像を置く（png / jpg / gif / webp。1 枚 5MB まで） |
 | `deleteFile(path)` / `listFiles()` / `fileUrl(path)` | 画像を消す・一覧・公開 URL |
 | `putDownload(name, file)` | 配布する zip を置く（1.2.3 から。下の「zip を配る」） |
+| `downloadUrl(name, maxUses, validFor[, player])` | プレイヤーに渡す一時的なダウンロードの URL（回数と期限つき。通信しない）。player を付けると、落とされたときに知らせる |
+| `addDownloadListener(listener)` / `removeDownloadListener(listener)` | プレイヤー用の URL で zip が落とされたら知らせる（`DownloadEvent`：プレイヤー、落とした版の SHA-1、最後まで送れたか） |
 | `getDownload(name)` / `listDownloads()` / `deleteDownload(name)` | 配布している zip の情報・一覧・配布をやめる |
 
 ページ名は `/` 区切りで階層にできます（例: `shop/weapons`）。ページ名や画像が不正なときは `IllegalArgumentException` になります。
@@ -144,15 +165,33 @@ wiki.putPage("ショップ", buildShopMarkdown()); // MyPlugin/ショップ。�
 
 プラグインが作った zip を PlugWiki に渡すと、PlugWiki が `/dl/<サーバー ID>/<プラグイン名>/<ファイル名>.zip` で配ります。プラグインは自分で Web サーバーを持たなくて済みます。
 
-PlugWikiClient（版 5 から）を使うなら、ファイル名だけを渡します。頭にプラグイン名が付き、裏のスレッドで送られます。
+プレイヤーには、その人用の**一時的な URL**（`downloadUrl`）を渡します。決めた回数（既定 3 回）と期限（既定 30 分）までしか落とせず、署名が入っているので、ほかの zip には使えず、書き換えることもできません。既定では、この URL でしか落とせません（URL を知っているだけの人には配りません）。API キーで署名するので、中継モードのサーバーでも通信せずに作れます。
+
+PlugWikiClient（版 6 から）を使うなら、ファイル名だけを渡します。頭にプラグイン名が付き、裏のスレッドで送られます。
 
 ```java
+// パックを作り直したとき
 wiki.putDownload("pack.zip", packFile).thenAccept(d -> {
     if (d == null) return;                              // PlugWiki が無い → 自分で配る
-    String url = d.url();                               // 中身が変わると ?v= も変わる
-    byte[] hash = HexFormat.of().parseHex(d.sha1());    // リソースパックを送るときのハッシュ
+    packHash = HexFormat.of().parseHex(d.sha1());       // リソースパックを送るときのハッシュ
 }).exceptionally(e -> { /* 古い PlugWiki・送れない → 自分で配る */ return null; });
+
+// プレイヤーに送るたびに（メインスレッドでよい）
+String url = wiki.downloadUrl("pack.zip", player.getUniqueId()); // 3 回・30 分まで。PlugWiki が無い・古ければ null
+if (url != null) player.setResourcePack(url, packHash);
 ```
+
+プレイヤーを付けて作った URL で落とされると、PlugWiki が知らせます（PlugWikiClient 版 7 から）。ゲーム内で送ったパックだけでなく、チャットにリンクを出して、ブラウザーで落としてもらった人もわかります。落とした版の SHA-1 が入るので、パックを入れ替えたときに、古い版を手で入れている人にだけ「更新があります」と教えられます。
+
+```java
+wiki.onDownloaded(e -> {
+    // e.player()、e.file()（"pack.zip"）、e.sha1()、e.completed()（最後まで送れたか）、e.at()
+    // PlugWiki のスレッドから呼ばれるので、プレイヤーに何かするときはメインスレッドに移す
+});
+```
+
+- わかるのは「その人に出した URL が使われた」までです。リンクを貼られれば、別の人が使っても本人として届きます（回数と期限があるので広まりません）
+- メインの Wiki が別のサーバー（独立サーバーなど）なら、中継のサーバーが 3 秒ごとに問い合わせるので、数秒遅れて届きます。メインは 1 時間分を覚えておき、中継のサーバーを起動し直した直後は、同じ知らせがもう一度届くことがあります
 
 PlugWikiApi を直接使う場合は次のとおりです。
 
@@ -161,11 +200,14 @@ val wiki = server.servicesManager.load(PlugWikiApi::class.java) ?: return
 // ファイルを写して SHA-1 を計算するので、メインスレッドでは呼ばない
 server.scheduler.runTaskAsynchronously(this, Runnable {
     val info = wiki.putDownload("ResourcePackFlow/pack.zip", dataFolder.toPath().resolve("pack.zip"))
-    // info.url  … https://wiki.example.com/dl/lobby/ResourcePackFlow/pack.zip?v=3fa9c1d2e4b5（中身が変わると ?v= も変わる）
     // info.sha1 … 中身の SHA-1。リソースパックなら、そのままプレイヤーに送れる
     server.scheduler.runTask(this, Runnable {
         val hash = java.util.HexFormat.of().parseHex(info.sha1) // SHA-1 を 20 バイトにする
-        for (p in server.onlinePlayers) p.setResourcePack(info.url, hash)
+        for (p in server.onlinePlayers) {
+            // その人用の一時的な URL（3 回まで、30 分の間）
+            val url = wiki.downloadUrl("ResourcePackFlow/pack.zip", 3, java.time.Duration.ofMinutes(30))
+            p.setResourcePack(url, hash)
+        }
     })
 })
 ```
@@ -178,7 +220,9 @@ server.scheduler.runTaskAsynchronously(this, Runnable {
 - 同じ名前で置くと入れ替わります。一時ファイルに写してから入れ替えるので、ダウンロードの途中で壊れた zip を渡すことはありません
 - 1 つあたりの上限は `max-download-size-mb`（既定 100MB）、置き場は `downloads-dir`（既定 `plugins/PlugWiki/downloads`。中にプラグインごとのフォルダーができる）です
 - 何を配っているかは、ゲーム内の `/plugwiki downloads` で、サーバーとプラグインごとに確かめられます
-- 1 つの IP から 1 分間にダウンロードできるのは `download-limit-per-minute` 回（既定 10）までです。くり返しダウンロードで回線を埋められないようにするためです
+- `info.url`（`/dl/...?v=...`）は署名の無い URL で、既定では落とせません。`download-require-token: false` にすると、署名の無い URL でも誰でも落とせるようになります
+- 同じ IP が同じ zip を 1 分間に落とせるのは `download-limit-per-minute` 回（既定 10）までです。ほかの zip は別に数えるので、パックをいくつも落とす人は引っかかりません。何度も入り直して URL を集め、くり返し落とすことへの備えです
+- `/plugwiki downloads` の [ダウンロード] は、その場で作った一時的な URL です
 - 中継モードでは、zip をその場でメインの Wiki へ送ります（送信待ちにはしません）。戻ってきたときにはメインで配れる状態なので、URL をすぐプレイヤーに送れます。送れなければ `IllegalStateException` になります
 - PlugWiki 1.2.2 以前では、このメソッドはありません（呼ぶと `AbstractMethodError`）。使うプラグインは、PlugWiki 1.2.3 以上を前提にしてください
 
@@ -290,8 +334,11 @@ ln -s /srv/minecraft/resourcepacks plugins/PlugWiki/resourcepacks
 | GET | `/api/emoji` | 使える絵文字の名前（JSON: `ready` / `version` / `names`、リソースパックのアイテムは `packNames`） |
 | PUT | `/api/files/{ファイル名}` | 画像を送る（png / jpg / gif / webp、1 枚 5 MB まで） |
 | DELETE | `/api/files/{ファイル名}` | 画像を削除 |
-| GET | `/dl/{サーバー ID}/{プラグイン名}/{ファイル名}.zip` | 配布している zip のダウンロード（キー不要。IP ごとに回数の制限あり） |
+| GET | `/dl/{サーバー ID}/{プラグイン名}/{ファイル名}.zip?t=...` | 配布している zip のダウンロード（`downloadUrl` の一時的な URL。キー不要。同じ IP・同じ zip の回数の制限あり） |
+| GET | `/api/downloads/events?server=&after=` | プレイヤー用の URL で落とされた知らせ（要キー。中継のサーバーが問い合わせる） |
 | GET | `/api/downloads` | 配布している zip の一覧（要キー。JSON `server` / `name` / `url` / `sha1` / `size` / `updatedAt`） |
+| GET | `/api/admin/status` | 独立サーバーの状態（要キー。JSON `ok` / `lines`。Paper / Velocity の中の Wiki では 404） |
+| POST | `/api/admin/{reload\|restart\|update\|rollback}` | 独立サーバーの読み直し・起動し直し・更新・巻き戻し（要キー。できないときは 409 と理由） |
 | PUT | `/api/downloads/{サーバー ID}/{プラグイン名}/{ファイル名}.zip` | zip を置く・入れ替える（要キー。本文に zip をそのまま送る。応答は上と同じ形の JSON） |
 | DELETE | `/api/downloads/{サーバー ID}/{プラグイン名}/{ファイル名}.zip` | 配布をやめる（要キー） |
 | GET | `/download/PlugWiki.jar` | PlugWiki 本体の jar（Paper で動いているときだけ。連携するプラグインのテストサーバー用） |
@@ -322,6 +369,7 @@ Windows の curl は、コマンドラインに直接書いた日本語を Shift
 |:--|:--|:--|
 | `/plugwiki`（`/wiki`） | 誰でも | Wiki の URL をクリックできる形で表示 |
 | `/plugwiki status` | `plugwiki.admin` | 起動状態とページ数 |
+| `/plugwiki remote <status\|reload\|restart\|update\|rollback>` | `plugwiki.admin` | メインの Wiki が独立サーバーなら、その状態を見る・読み直す・起動し直す・最新のリリースに替える・1 つ前に戻す（「マイクラから管理する」） |
 | `/plugwiki downloads` | `plugwiki.admin` | 配っている zip（サーバーとプラグインごとに、名前・大きさ・SHA-1・更新日時）と、どこから配っているか。同じ server-id のサーバーが 2 つあれば知らせる。クリックでダウンロードできる |
 | `/plugwiki reload` | `plugwiki.admin` | config.yml を読み直して再起動 |
 | `/plugwiki edit`（`/plugwiki image` も同じ） | `plugwiki.edit`（初期値: 全員） | Web で編集できるようにするリンクを出す。開いたブラウザーでは 7 日間、保存がそのまま自分の名前で反映され、画像もコピー＆ペーストで貼れる |

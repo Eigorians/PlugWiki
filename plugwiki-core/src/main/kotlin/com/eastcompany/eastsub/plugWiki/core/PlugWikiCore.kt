@@ -9,7 +9,7 @@ import java.time.Instant
  * Wiki 本体。Paper / Velocity / 単体起動のどこからでも同じように使う。
  * プラットフォーム側は [start] / [stop] / [reconfigure] を呼ぶだけ。
  */
-class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
+class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
 
     @Volatile
     var config: WikiConfig = config
@@ -121,6 +121,10 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
 
     val isRunning: Boolean get() = server != null
 
+    /** 独立サーバーとして動くときの管理（`/api/admin/...`）。Paper / Velocity の中では null */
+    @Volatile
+    var remoteAdmin: RemoteAdmin? = null
+
     // ---- PlugWikiApi ----
 
     override fun getPage(path: String): String? = PagePaths.normalize(path)?.let { store.read(it) }
@@ -212,6 +216,48 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
 
     override fun deleteDownload(name: String): Boolean =
         DownloadStore.validApiName(name) && downloads.delete(config.serverId + "/" + name)
+
+    override fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration): String = downloadUrl(name, maxUses, validFor, null)
+
+    override fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration, player: java.util.UUID?): String {
+        require(DownloadStore.validApiName(name)) { DownloadStore.NAME_RULE + ": " + name }
+        return signedDownloadUrl(config.serverId + "/" + name, maxUses, validFor, player)
+    }
+
+    /** 一時的な URL（[fullName] は `サーバー ID/プラグイン名/ファイル名.zip`） */
+    internal fun signedDownloadUrl(fullName: String, maxUses: Int, validFor: java.time.Duration, player: java.util.UUID? = null): String {
+        val path = downloads.get(fullName)?.let { DownloadStore.urlPath(fullName, it.sha1) } ?: (DownloadStore.PREFIX + fullName)
+        return DownloadToken.append(config.baseUrl + path, DownloadToken.create(config.apiKey, fullName, maxUses, validFor, player))
+    }
+
+    // ---- 落とされた知らせ ----
+
+    internal val downloadEvents = DownloadEvents()
+    private val downloadListeners = java.util.concurrent.CopyOnWriteArrayList<java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>>()
+    private val notifier: java.util.concurrent.ExecutorService by lazy {
+        java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "PlugWiki-download-events").apply { isDaemon = true } }
+    }
+
+    override fun addDownloadListener(listener: java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>) {
+        downloadListeners.addIfAbsent(listener)
+    }
+
+    override fun removeDownloadListener(listener: java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>) {
+        downloadListeners.remove(listener)
+    }
+
+    /** /dl/ でプレイヤーの URL から送り終えた（切れた）。このサーバーの zip なら、同じプロセスのプラグインにすぐ知らせる */
+    internal fun recordDownload(fullName: String, player: java.util.UUID, sha1: String, completed: Boolean, bytes: Long) {
+        val e = com.eastcompany.eastsub.plugWiki.api.DownloadEvent(
+            fullName.substringBefore('/'), fullName.substringAfter('/'), player, sha1, completed, bytes, java.time.Instant.now(),
+        )
+        downloadEvents.add(e)
+        if (e.server == config.serverId && downloadListeners.isNotEmpty()) {
+            notifier.execute {
+                for (l in downloadListeners) runCatching { l.accept(e) }.onFailure { log.warn("ダウンロードの知らせを受けたプラグインでエラー", it) }
+            }
+        }
+    }
 
     /** `サーバー ID/プラグイン名/ファイル名.zip` で消す（中継モードのサーバーから） */
     internal fun deleteDownloadFull(fullName: String): Boolean = downloads.delete(fullName)

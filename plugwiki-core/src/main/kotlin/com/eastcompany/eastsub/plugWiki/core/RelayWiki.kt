@@ -35,6 +35,8 @@ class RelayWiki(
     publicUrl: String = "",
     /** このサーバーの ID（配る zip の置き場に付ける） */
     val serverId: String = "relay",
+    /** 落とされた知らせを問い合わせる間隔 */
+    private val eventsPollMillis: Long = 3000,
 ) : PlugWikiApi {
     /** このプロセスの印（メインが、同じ server-id のサーバーが 2 つあるのを見つけるため） */
     private val instanceId: String = java.util.UUID.randomUUID().toString()
@@ -74,7 +76,10 @@ class RelayWiki(
         require(baseUrl.startsWith("http://") || baseUrl.startsWith("https://")) { "relay-url が正しくありません: $baseUrl" }
         executor = Executors.newSingleThreadScheduledExecutor { r ->
             Thread(r, "PlugWiki-relay").apply { isDaemon = true }
-        }.also { it.scheduleWithFixedDelay(::flushSafely, retrySeconds, retrySeconds.coerceAtLeast(5), TimeUnit.SECONDS) }
+        }.also {
+            it.scheduleWithFixedDelay(::flushSafely, retrySeconds, retrySeconds.coerceAtLeast(5), TimeUnit.SECONDS)
+            it.scheduleWithFixedDelay({ runCatching { pollDownloadEvents() } }, eventsPollMillis, eventsPollMillis, TimeUnit.MILLISECONDS)
+        }
         log.info("中継モードで起動しました。ページは {} へ送ります", baseUrl)
     }
 
@@ -255,6 +260,58 @@ class RelayWiki(
         }
     }
 
+    /** 一時的な URL。API キーで署名するので、メインの Wiki と通信しない */
+    override fun downloadUrl(name: String, maxUses: Int, validFor: Duration): String = downloadUrl(name, maxUses, validFor, null)
+
+    override fun downloadUrl(name: String, maxUses: Int, validFor: Duration, player: java.util.UUID?): String {
+        require(DownloadStore.validApiName(name)) { DownloadStore.NAME_RULE + ": " + name }
+        return signedDownloadUrl("$serverId/$name", maxUses, validFor, player)
+    }
+
+    internal fun signedDownloadUrl(fullName: String, maxUses: Int, validFor: Duration, player: java.util.UUID? = null): String =
+        DownloadToken.append(linkBaseUrl + DownloadStore.PREFIX + fullName, DownloadToken.create(apiKey, fullName, maxUses, validFor, player))
+
+    // ---- 落とされた知らせ（メインの Wiki に数秒ごとに問い合わせる。受け取るプラグインがいるときだけ） ----
+
+    private val downloadListeners = java.util.concurrent.CopyOnWriteArrayList<java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>>()
+    private var eventsEpoch: String? = null
+    private var eventsAfter = 0L
+
+    override fun addDownloadListener(listener: java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>) {
+        downloadListeners.addIfAbsent(listener)
+    }
+
+    override fun removeDownloadListener(listener: java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>) {
+        downloadListeners.remove(listener)
+    }
+
+    /** メインの Wiki に、このサーバーの zip が落とされたか問い合わせて、知らせる */
+    internal fun pollDownloadEvents() {
+        if (downloadListeners.isEmpty()) return
+        val req = write("/api/downloads/events?server=$serverId&after=$eventsAfter").timeout(Duration.ofSeconds(10)).GET().build()
+        val res = runCatching { send(req) }.getOrNull()?.takeIf { it.statusCode() == 200 } ?: return
+        val o = Json.parseToJsonElement(res.body()).jsonObject
+        val epoch = o["epoch"]!!.jsonPrimitive.content
+        if (eventsEpoch != null && epoch != eventsEpoch) {
+            // メインの Wiki が起動し直した（番号が振り直されている）ので、最初から読み直す
+            eventsEpoch = epoch
+            eventsAfter = 0
+            return pollDownloadEvents()
+        }
+        eventsEpoch = epoch
+        eventsAfter = o["next"]!!.jsonPrimitive.content.toLong()
+        for (je in o["events"]!!.jsonArray) {
+            val e = je.jsonObject
+            val event = com.eastcompany.eastsub.plugWiki.api.DownloadEvent(
+                e["server"]!!.jsonPrimitive.content, e["name"]!!.jsonPrimitive.content,
+                java.util.UUID.fromString(e["player"]!!.jsonPrimitive.content), e["sha1"]!!.jsonPrimitive.content,
+                e["completed"]!!.jsonPrimitive.content == "true", e["bytes"]!!.jsonPrimitive.content.toLong(),
+                Instant.parse(e["at"]!!.jsonPrimitive.content),
+            )
+            for (l in downloadListeners) runCatching { l.accept(event) }.onFailure { log.warn("ダウンロードの知らせを受けたプラグインでエラー", it) }
+        }
+    }
+
     override fun getDownload(name: String): com.eastcompany.eastsub.plugWiki.api.DownloadInfo? =
         listDownloads().firstOrNull { it.server == serverId && it.name == name }
 
@@ -268,6 +325,30 @@ class RelayWiki(
         val req = write("/api/downloads").GET().build()
         val res = runCatching { send(req) }.getOrNull()?.takeIf { it.statusCode() == 200 } ?: return emptyList()
         return Json.parseToJsonElement(res.body()).jsonArray.map { downloadInfo(it.jsonObject) }
+    }
+
+    /**
+     * メインの Wiki（独立サーバー）の管理を呼ぶ（`/plugwiki remote ...`）。通信するので、メインスレッドでは呼ばない。
+     * @return 成功したか と、プレイヤーに見せる行
+     */
+    fun remoteAdmin(action: String): Pair<Boolean, List<String>> {
+        require(action in RemoteAdmin.ACTIONS) { "知らない操作です: $action" }
+        val builder = write("/api/admin/$action").timeout(Duration.ofMinutes(3)) // update は jar を落とすので長め
+        val req = if (action == "status") builder.GET().build() else builder.POST(HttpRequest.BodyPublishers.noBody()).build()
+        val res = try {
+            send(req)
+        } catch (e: Exception) {
+            return false to listOf("メインの Wiki（$baseUrl）に届きません: ${e.message ?: e.javaClass.simpleName}")
+        }
+        return when (res.statusCode()) {
+            401 -> false to listOf("メインの Wiki に断られました。config.yml の api-key が、メインの Wiki のキーと合っていません")
+            else -> runCatching {
+                val o = Json.parseToJsonElement(res.body()).jsonObject
+                (o["ok"]!!.jsonPrimitive.content == "true") to o["lines"]!!.jsonArray.map { it.jsonPrimitive.content }
+            }.getOrElse {
+                false to listOf("メインの Wiki が、この操作に対応していません（HTTP ${res.statusCode()}。PlugWiki が古い可能性があります）")
+            }
+        }
     }
 
     /** メインの Wiki の応答から作る。URL はプレイヤーに見せる住所（public-url）に合わせる */

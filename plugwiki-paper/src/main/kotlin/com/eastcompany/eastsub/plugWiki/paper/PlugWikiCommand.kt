@@ -12,6 +12,7 @@ import net.kyori.adventure.text.format.TextDecoration
  * /plugwiki status   … 起動状態とページ数（plugwiki.admin）
  * /plugwiki downloads … 配っている zip（putDownload で置かれたもの）と、どこから配っているか（plugwiki.admin）
  * /plugwiki reload   … config.yml を読み直して再起動（plugwiki.admin）
+ * /plugwiki remote <status|reload|restart|update|rollback> … メインの Wiki が独立サーバーなら、状態を見る・読み直す・起動し直す・最新のリリースに替える・1 つ前に戻す（plugwiki.admin）
  * /plugwiki edit    … Web で編集できるようにするリンクを出す。開いたブラウザーで、保存がそのまま自分の名前で反映される（plugwiki.edit）
  * /plugwiki revert <プレイヤー> [時間] [confirm] … その人が Web で書いた編集をまとめて戻す（plugwiki.admin。confirm なしは確認だけ）
  * /plugwiki logout <プレイヤー> … その人の Web で編集する許可を全部やめる（plugwiki.admin）
@@ -47,6 +48,15 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
                         l.url?.let { u -> msg = msg.append(Component.text(" [ダウンロード]", NamedTextColor.AQUA).clickEvent(ClickEvent.openUrl(u))) }
                         sender.sendMessage(msg)
                     }
+                }
+            }
+
+            "remote" -> {
+                if (!sender.hasPermission(ADMIN)) return noPermission(source)
+                val action = args.getOrNull(1)?.lowercase().orEmpty().ifEmpty { "status" }
+                if (action != "status") sender.sendMessage(Component.text("メインの Wiki に頼んでいます…", NamedTextColor.GRAY))
+                plugin.remoteReport(action) { lines ->
+                    lines.forEach { l -> sender.sendMessage(Component.text(l.text, if (l.ok) NamedTextColor.GRAY else NamedTextColor.RED)) }
                 }
             }
 
@@ -121,7 +131,7 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
                 }
             }
 
-            else -> sender.sendMessage(Component.text("使い方: /plugwiki [edit|image <名前> <URL>|status|downloads|reload|revert <プレイヤー>|logout <プレイヤー>]", NamedTextColor.RED))
+            else -> sender.sendMessage(Component.text("使い方: /plugwiki [edit|image <名前> <URL>|status|downloads|reload|remote <status|reload|restart|update|rollback>|revert <プレイヤー>|logout <プレイヤー>]", NamedTextColor.RED))
         }
     }
 
@@ -141,11 +151,14 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
     }
 
     override fun suggest(source: CommandSourceStack, args: Array<String>): Collection<String> {
+        if (args.size == 2 && args[0].equals("remote", true) && source.sender.hasPermission(ADMIN)) {
+            return com.eastcompany.eastsub.plugWiki.core.RemoteAdmin.ACTIONS.filter { it.startsWith(args[1].lowercase()) }
+        }
         if (args.size > 1) return emptyList()
         val prefix = args.firstOrNull().orEmpty().lowercase()
         val subs = buildList {
             if (source.sender.hasPermission(EDIT)) addAll(listOf("edit", "image"))
-            if (source.sender.hasPermission(ADMIN)) addAll(listOf("status", "downloads", "reload", "revert", "logout"))
+            if (source.sender.hasPermission(ADMIN)) addAll(listOf("status", "downloads", "reload", "remote", "revert", "logout"))
         }
         return subs.filter { it.startsWith(prefix) }
     }

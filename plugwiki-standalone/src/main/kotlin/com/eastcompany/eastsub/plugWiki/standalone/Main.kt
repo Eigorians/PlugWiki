@@ -1,59 +1,68 @@
 package com.eastcompany.eastsub.plugWiki.standalone
 
 import com.eastcompany.eastsub.plugWiki.core.PlugWikiCore
-import com.eastcompany.eastsub.plugWiki.core.WikiConfig
 import org.slf4j.LoggerFactory
+import java.nio.file.Files
 import java.nio.file.Path
 import java.security.SecureRandom
 import java.util.Base64
+import kotlin.system.exitProcess
 
 /**
- * マイクラサーバーなしで PlugWiki を起動する（見た目の確認や独自サーバーへの移行用）。
- * 環境変数: PLUGWIKI_PORT, PLUGWIKI_DIR, PLUGWIKI_API_KEY, PLUGWIKI_TITLE, PLUGWIKI_PUBLIC_URL,
- *          PLUGWIKI_ATWIKI_MENU_URL, PLUGWIKI_ATWIKI_MENU_INTERVAL, PLUGWIKI_FILES_DIR,
- *          PLUGWIKI_MC_EMOJI, PLUGWIKI_MC_VERSION（空なら最新のリリース）, PLUGWIKI_INBOX_DIR（画像の一時置き場）,
- *          PLUGWIKI_RATE_LIMIT（1 つの IP から 1 分間に開けるページの数）, PLUGWIKI_PREVIEW_LIMIT（プレビューと保存の数）,
- *          PLUGWIKI_MAX_RENDERS（ページを同時に描く数）,
- *          PLUGWIKI_SERVER_ID（このサーバーの ID。既定 main）, PLUGWIKI_DOWNLOADS_DIR（配布する zip の置き場）, PLUGWIKI_MAX_DOWNLOAD_MB, PLUGWIKI_DOWNLOAD_LIMIT（1 分間のダウンロード数）
+ * マイクラサーバーなしで PlugWiki を起動する（独立サーバー）。
+ *
+ * 設定は、環境変数か設定ファイル plugwiki.properties（PLUGWIKI_CONFIG で場所を変えられる）に書く。両方にあればファイルが勝つ。
+ * 初回起動時にファイルの雛形を作るので、書ける項目はそちらを見る。
  * メモリの上限は java の -Xmx で付ける（README の「マイクラと切り離して動かす」）。
+ *
+ * 中継モードの Paper / Velocity から、/plugwiki remote <status|reload|restart|update|rollback> で管理できる（StandaloneAdmin）。
  */
 fun main() {
     val log = LoggerFactory.getLogger("PlugWiki")
     val env = System.getenv()
+    val file = StandaloneConfig.file(env)
+    StandaloneConfig.writeTemplate(file)
 
-    val apiKey = env["PLUGWIKI_API_KEY"]?.takeIf { it.isNotBlank() } ?: run {
+    var values = StandaloneConfig.values(env, file)
+    val apiKey = values["PLUGWIKI_API_KEY"]?.takeIf { it.isNotBlank() } ?: run {
         val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
         Base64.getUrlEncoder().withoutPadding().encodeToString(bytes).also {
-            log.info("PLUGWIKI_API_KEY が未設定なので一時的な API キーを作成しました: {}", it)
+            StandaloneConfig.saveApiKey(file, it)
+            log.info("API キーを作って {} に書きました（中継のサーバーの config.yml の api-key に同じものを書いてください）", file.toAbsolutePath())
+            values = StandaloneConfig.values(env, file)
         }
     }
 
-    val config = WikiConfig(
-        pagesDir = Path.of(env["PLUGWIKI_DIR"] ?: "pages"),
-        filesDir = env["PLUGWIKI_FILES_DIR"]?.let { Path.of(it) },
-        inboxDir = env["PLUGWIKI_INBOX_DIR"]?.takeIf { it.isNotBlank() }?.let { Path.of(it) },
-        editSessionDays = env["PLUGWIKI_EDIT_SESSION_DAYS"]?.toIntOrNull() ?: 7,
-        mcEmoji = env["PLUGWIKI_MC_EMOJI"]?.toBooleanStrictOrNull() ?: true,
-        minecraftVersion = env["PLUGWIKI_MC_VERSION"].orEmpty(),
-        // リソースパックのフォルダ（; 区切りで複数）
-        resourcePackDirs = env["PLUGWIKI_RESOURCE_PACKS"].orEmpty().split(';').map { it.trim() }.filter { it.isNotEmpty() }.map { Path.of(it) },
-        apiKey = apiKey,
-        port = env["PLUGWIKI_PORT"]?.toIntOrNull() ?: 8080,
-        title = env["PLUGWIKI_TITLE"] ?: "PlugWiki",
-        publicUrl = env["PLUGWIKI_PUBLIC_URL"].orEmpty(),
-        atwikiMenuUrl = env["PLUGWIKI_ATWIKI_MENU_URL"].orEmpty(),
-        atwikiMenuIntervalMinutes = env["PLUGWIKI_ATWIKI_MENU_INTERVAL"]?.toLongOrNull() ?: 5,
-        rateLimitPerMinute = env["PLUGWIKI_RATE_LIMIT"]?.toIntOrNull() ?: 120,
-        previewLimitPerMinute = env["PLUGWIKI_PREVIEW_LIMIT"]?.toIntOrNull() ?: 60,
-        maxConcurrentRenders = env["PLUGWIKI_MAX_RENDERS"]?.toIntOrNull() ?: 2,
-        downloadsDir = env["PLUGWIKI_DOWNLOADS_DIR"]?.takeIf { it.isNotBlank() }?.let { Path.of(it) },
-        maxDownloadMb = env["PLUGWIKI_MAX_DOWNLOAD_MB"]?.toIntOrNull() ?: 100,
-        downloadLimitPerMinute = env["PLUGWIKI_DOWNLOAD_LIMIT"]?.toIntOrNull() ?: 10,
-        serverId = env["PLUGWIKI_SERVER_ID"]?.takeIf { it.isNotBlank() } ?: "main",
-    )
+    val config = try {
+        StandaloneConfig.toWikiConfig(values, apiKey)
+    } catch (e: IllegalArgumentException) {
+        log.error("設定に間違いがあります（{}）: {}", file.toAbsolutePath(), e.message)
+        exitProcess(1)
+    }
 
     val wiki = PlugWikiCore(config, log)
+    val jar = ownJar()
+    val version = jar?.let { StandaloneAdmin.jarVersion(it) } ?: "dev"
+    wiki.remoteAdmin = StandaloneAdmin(
+        wiki = wiki,
+        log = log,
+        reloadConfig = {
+            val v = StandaloneConfig.values(env, file)
+            val key = v["PLUGWIKI_API_KEY"]?.takeIf { it.isNotBlank() } ?: wiki.config.apiKey
+            StandaloneConfig.toWikiConfig(v, key)
+        },
+        settings = { System.getenv() + StandaloneConfig.values(env, file) },
+        jar = jar,
+        version = version,
+    )
+    log.info("PlugWiki 独立サーバー v{}（設定: {}）", version, file.toAbsolutePath())
     wiki.start()
     Runtime.getRuntime().addShutdownHook(Thread { wiki.stop() })
     Thread.currentThread().join()
 }
+
+/** 1 つにまとめた jar（PlugWiki-Standalone.jar）で動いていれば、その場所 */
+private fun ownJar(): Path? = runCatching {
+    val p = Path.of(StandaloneAdmin::class.java.protectionDomain.codeSource.location.toURI())
+    p.takeIf { Files.isRegularFile(it) && StandaloneAdmin.jarTitle(it) == StandaloneAdmin.TITLE }
+}.getOrNull()
