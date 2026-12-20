@@ -233,6 +233,8 @@ Kotlin でも同じ（`wiki.putPage("ショップ", buildString { ... })`）。
 | `putCommandPage(コマンド, 本文)` / `deleteCommandPage(コマンド)` | コマンドのページ（`commands/root/コマンド`）をコードから作る・消す。ふつうは `wiki/commands/` に置けばよい |
 | `putFile(名前, バイト列)` | 画像を送る（png / jpg / gif / webp） |
 | `pageUrl(名前)` | ページの URL（ゲーム内でクリックできるリンクを出すときに。PlugWiki が無ければ null） |
+| `putDownload(ファイル名, zip のパス)` | zip（リソースパックなど）を PlugWiki に配ってもらう（PlugWiki 1.2.3 から）。ファイル名は `pack.zip` のように名前だけで、頭にプラグイン名が付く。裏で送り、`CompletableFuture<Download>` を返す（`url` と `sha1` が入る。PlugWiki が無ければ null）。古い PlugWiki や送れないときは失敗するので、自分で配る形に戻す |
+| `getDownload(ファイル名)` / `deleteDownload(ファイル名)` / `isDownloadAvailable()` | 配っている zip の情報（メインスレッドでは呼ばない）・配布をやめる・PlugWiki が配布に対応しているか |
 | `getPage(名前)` | 今の本文（中継モードではネットワーク越しになるので、メインスレッドでは呼ばない） |
 | `isAvailable()` | 同じサーバーに PlugWiki があるか |
 | `close()` | onDisable で呼ぶ |

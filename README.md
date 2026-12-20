@@ -144,6 +144,18 @@ wiki.putPage("ショップ", buildShopMarkdown()); // MyPlugin/ショップ。�
 
 プラグインが作った zip を PlugWiki に渡すと、PlugWiki が `/dl/<サーバー ID>/<プラグイン名>/<ファイル名>.zip` で配ります。プラグインは自分で Web サーバーを持たなくて済みます。
 
+PlugWikiClient（版 5 から）を使うなら、ファイル名だけを渡します。頭にプラグイン名が付き、裏のスレッドで送られます。
+
+```java
+wiki.putDownload("pack.zip", packFile).thenAccept(d -> {
+    if (d == null) return;                              // PlugWiki が無い → 自分で配る
+    String url = d.url();                               // 中身が変わると ?v= も変わる
+    byte[] hash = HexFormat.of().parseHex(d.sha1());    // リソースパックを送るときのハッシュ
+}).exceptionally(e -> { /* 古い PlugWiki・送れない → 自分で配る */ return null; });
+```
+
+PlugWikiApi を直接使う場合は次のとおりです。
+
 ```kotlin
 val wiki = server.servicesManager.load(PlugWikiApi::class.java) ?: return
 // ファイルを写して SHA-1 を計算するので、メインスレッドでは呼ばない
