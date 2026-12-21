@@ -110,6 +110,7 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
         packEmoji = null
         server?.stop()
         server = null
+        apps.shutdown()
     }
 
     /** 設定を読み直して Web サーバーを再起動する */
@@ -376,14 +377,15 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
      * ゲーム内の `/plugwiki edit`（`/plugwiki image` も同じ）。開くとそのブラウザーで Web から編集できるようになるリンクを作る。
      * リンクは 1 回だけ使え、すぐ切れる
      */
-    fun issueEditLink(by: String): ImageResult = try {
+    fun issueEditLink(by: String, admin: Boolean = false, uuid: java.util.UUID? = null): ImageResult = try {
         // Web サーバーが無いと、リンクは同じポートで答えている別の Wiki に行って「使えません」になる
         check(!webFailed) {
             "Wiki の Web サーバーが起動していないので、編集のリンクを出せません（${config.host}:${config.port} が使用中など）。管理者に知らせてください"
         }
-        val token = editAccess.issue(by)
+        val token = editAccess.issue(by, admin, uuid)
         ImageResult(
             true,
+            (if (admin) "【管理者】" else "") +
             "このリンクを開くと、そのブラウザーで ${editAccess.sessionLabel}、Wiki を編集できます（保存するとすぐ反映され、$by の名前が残ります。画像も貼れます）" +
                 "。リンクは ${editAccess.tokenMinutes} 分以内に 1 回だけ使えます。人に渡さないでください",
             config.baseUrl + EditAccess.TOKEN_PREFIX + token,
@@ -580,6 +582,23 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
         }.toList().sortedBy { it.first }
 
     /** Web で編集できないときは、その理由 */
+    /** Web のこの許可の人が管理者か（リンクを出したときの plugwiki.admin か、設定の admins） */
+    fun isAdmin(session: EditAccess.Session?): Boolean =
+        session != null && (session.admin || config.admins.any { it.equals(session.player, ignoreCase = true) })
+
+    /** 画面（/app/）に渡す、見ている人 */
+    fun viewer(session: EditAccess.Session): com.eastcompany.eastsub.plugWiki.api.Viewer =
+        com.eastcompany.eastsub.plugWiki.api.Viewer(session.player, session.uuid, isAdmin(session))
+
+    // ---- プラグインの画面（/app/<名前>/） ----
+
+    /** この Wiki の画面（同じプロセスのプラグインと、中継のサーバーからつないできたもの） */
+    val apps = AppHub(log)
+
+    override fun registerApp(name: String, app: com.eastcompany.eastsub.plugWiki.api.WikiApp) = apps.register(name, app)
+    override fun unregisterApp(name: String) = apps.unregister(name)
+    override fun appUrl(name: String): String = config.baseUrl + AppProtocol.PREFIX + name + "/"
+
     internal fun notEditableReason(path: String): String? = when {
         PagePaths.isSpecial(path) -> "「_」で始まる特別なページは、Web からは編集できません"
         metas.get(path)?.kind == Source.LIVE -> "このページはプラグインがゲーム内のデータから自動で作っているので、編集しても次の更新で消えます"

@@ -510,6 +510,7 @@ internal suspend fun ApplicationCall.respondEditAccess(wiki: PlugWikiCore, sessi
                     strong { +session.player }
                     +" として、このブラウザーで Wiki を編集できます（${session.expiresAt.format(DATE_TIME)} まで）。"
                 }
+                if (wiki.isAdmin(session)) p { strong { +"管理者" }; +" として扱われます。" }
                 p {
                     +"ページの下の「編集」から書いて保存すると、すぐ反映されます。編集記録には ${session.player} の名前が残ります。"
                     +"編集画面の本文には、画像をコピー＆ペースト（Ctrl+V）するか、画像ファイルをドラッグして貼れます（大きい画像は自動で縮小します）。"

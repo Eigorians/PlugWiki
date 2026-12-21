@@ -58,7 +58,7 @@ const COLOR = /^(#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?|[a-zA-Z]{1,20})$/;
 const OPEN = /&(color|size)\(([^(){}]*)\)\{/g;
 const WIKI_LINK = /\[\[([^\[\]]+)\]\]/g;
 const CELL_STYLE = /(^|\|)(\s*)((?:(?:BGCOLOR|COLOR)\([^()]*\):\s*)+)/gi;
-const DIRECTIVE = /^\s*#(?:part|region|endregion|include|ref|contents)\b.*$/i;
+const DIRECTIVE = /^\s*#(?:part|region|endregion|include|ref|contents|app)\b.*$/i;
 
 const dim = Decoration.mark({ class: "cm-md-mark" });
 const linkText = Decoration.mark({ class: "cm-md-link" });

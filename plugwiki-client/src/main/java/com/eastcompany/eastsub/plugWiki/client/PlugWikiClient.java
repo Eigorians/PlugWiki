@@ -62,12 +62,24 @@ import java.util.logging.Level;
  * });
  * </pre>
  *
+ * Wiki の /app/&lt;名前&gt;/ に、プラグインの画面を出すこともできる（PlugWiki 1.2.3 から。版 8 から）。
+ * <pre>
+ * wiki.registerApp("minkai", new PlugWikiClient.App() {
+ *     public PlugWikiClient.Response handle(PlugWikiClient.Request r) {
+ *         return PlugWikiClient.Response.html("&lt;p&gt;こんにちは " + (r.viewer() == null ? "" : r.viewer().name()));
+ *     }
+ *     public void onSocket(PlugWikiClient.Socket s) {   // 画面の new WebSocket("live")
+ *         s.onMessage(text -&gt; s.send("届きました: " + text));
+ *     }
+ * });
+ * </pre>
+ *
  * PlugWiki: https://github.com/a-server-dev/PlugWiki
  */
 public final class PlugWikiClient implements AutoCloseable {
 
     /** このファイルの版。PlugWiki の /download/PlugWikiClient.java と比べて古ければ取り直す */
-    public static final String VERSION = "7";
+    public static final String VERSION = "8";
 
     private static final String API = "com.eastcompany.eastsub.plugWiki.api.PlugWikiApi";
     private static final String RESOURCE_DIR = "wiki/";
@@ -411,9 +423,186 @@ public final class PlugWikiClient implements AutoCloseable {
         }
     }
 
-    /** onDisable で呼ぶ。送信待ちを最大 5 秒待ってから止める */
+    // ---- 画面（Wiki の /app/<名前>/ に、プラグインの画面を出す。PlugWiki 1.2.3 から） ----
+
+    /** 画面を見ている人（ゲームの /wiki edit のリンクを開いたブラウザーだけ）。admin は plugwiki.admin を持っているか */
+    public record Viewer(String name, java.util.UUID uuid, boolean admin) {}
+
+    /** 画面へのアクセス。path は /app/名前 より後ろ（"/" で始まる）。viewer は分からなければ null */
+    public record Request(String method, String path, String query, java.util.Map<String, String> headers, byte[] body, Viewer viewer) {
+        public String bodyText() {
+            return new String(body, StandardCharsets.UTF_8);
+        }
+
+        /** ?a=1&amp;b=2 と、フォームの中身（a=1&amp;b=2） */
+        public java.util.Map<String, String> params() {
+            java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
+            String type = headers.getOrDefault("content-type", "");
+            for (String s : type.startsWith("application/x-www-form-urlencoded") ? new String[]{query, bodyText()} : new String[]{query}) {
+                for (String pair : s.split("&")) {
+                    if (pair.isEmpty()) continue;
+                    int i = pair.indexOf('=');
+                    out.put(java.net.URLDecoder.decode(i < 0 ? pair : pair.substring(0, i), StandardCharsets.UTF_8),
+                            i < 0 ? "" : java.net.URLDecoder.decode(pair.substring(i + 1), StandardCharsets.UTF_8));
+                }
+            }
+            return out;
+        }
+    }
+
+    /** 画面の答え */
+    public record Response(int status, String contentType, byte[] body, java.util.Map<String, String> headers) {
+        public static Response html(String s) { return new Response(200, "text/html; charset=utf-8", s.getBytes(StandardCharsets.UTF_8), java.util.Map.of()); }
+        public static Response text(String s) { return new Response(200, "text/plain; charset=utf-8", s.getBytes(StandardCharsets.UTF_8), java.util.Map.of()); }
+        public static Response json(String s) { return new Response(200, "application/json; charset=utf-8", s.getBytes(StandardCharsets.UTF_8), java.util.Map.of()); }
+        public static Response css(String s) { return new Response(200, "text/css; charset=utf-8", s.getBytes(StandardCharsets.UTF_8), java.util.Map.of()); }
+        public static Response js(String s) { return new Response(200, "text/javascript; charset=utf-8", s.getBytes(StandardCharsets.UTF_8), java.util.Map.of()); }
+        public static Response bytes(String contentType, byte[] data) { return new Response(200, contentType, data, java.util.Map.of()); }
+        public static Response notFound() { return new Response(404, "text/plain; charset=utf-8", "見つかりません".getBytes(StandardCharsets.UTF_8), java.util.Map.of()); }
+    }
+
+    /** 画面の JavaScript とつないだ WebSocket（文字だけ） */
+    public interface Socket {
+        String path();
+        String query();
+        Viewer viewer();
+        boolean isOpen();
+        /** どのスレッドから呼んでもよい */
+        void send(String text);
+        void close();
+        /** 届いた順に 1 つずつ、PlugWiki のスレッドで呼ぶ */
+        void onMessage(java.util.function.Consumer<String> listener);
+        void onClose(Runnable listener);
+    }
+
+    /**
+     * プラグインの画面。handle と onSocket は PlugWiki のスレッドから呼ぶ（プレイヤーに触るときはメインスレッドへ）。
+     * 画面の中の URL は相対パス（"api/save"、"./style.css"、new WebSocket("live") の形）で書く。
+     * "/" で始めると、見ている人（viewer）が分からなくなる。
+     */
+    public interface App {
+        Response handle(Request request);
+
+        /** 画面の JavaScript が WebSocket をつないできた。受け付けないなら閉じる（既定） */
+        default void onSocket(Socket socket) {
+            socket.close();
+        }
+    }
+
+    private final java.util.Set<String> apps = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * Wiki の /app/&lt;name&gt;/ に画面を出す（PlugWiki 1.2.3 から）。Wiki のページには #app(name) と書くと埋め込める。
+     * 中継モードのサーバーでも、ポートを開けずに出せる。name は英数字と _ - だけ。プラグイン名を使うとぶつからない。
+     * @return 出せたら true。PlugWiki が無い・古いときは false
+     */
+    public boolean registerApp(String name, App app) {
+        Object provider = provider();
+        if (provider == null) return false;
+        try {
+            ClassLoader cl = provider.getClass().getClassLoader();
+            Class<?> appType = Class.forName("com.eastcompany.eastsub.plugWiki.api.WikiApp", false, cl);
+            Class<?> resType = Class.forName("com.eastcompany.eastsub.plugWiki.api.AppResponse", false, cl);
+            java.lang.reflect.Constructor<?> res = resType.getConstructor(int.class, String.class, byte[].class, java.util.Map.class);
+            Object proxy = java.lang.reflect.Proxy.newProxyInstance(cl, new Class<?>[]{appType}, (self, m, args) -> switch (m.getName()) {
+                case "handle" -> {
+                    Response r = app.handle(toRequest(args[0]));
+                    if (r == null) r = Response.notFound();
+                    yield res.newInstance(r.status(), r.contentType(), r.body(), r.headers() == null ? java.util.Map.of() : r.headers());
+                }
+                case "onSocket" -> {
+                    app.onSocket(toSocket(args[0]));
+                    yield null;
+                }
+                case "hashCode" -> System.identityHashCode(self);
+                case "equals" -> self == args[0];
+                case "toString" -> plugin.getName() + " の画面 " + name;
+                default -> null;
+            });
+            invoke("registerApp", new Class<?>[]{String.class, appType}, name, proxy);
+            apps.add(name);
+            return true;
+        } catch (ClassNotFoundException | NoSuchMethodException e) {
+            plugin.getLogger().warning("[PlugWiki] PlugWiki が古いので、画面を出せません（PlugWiki 1.2.3 から）");
+            return false;
+        } catch (IllegalStateException e) {
+            plugin.getLogger().warning("[PlugWiki] 画面を出せません: " + e.getMessage());
+            return false;
+        }
+    }
+
+    /** registerApp した画面をやめる */
+    public void unregisterApp(String name) {
+        apps.remove(name);
+        try {
+            invoke("unregisterApp", new Class<?>[]{String.class}, name);
+        } catch (RuntimeException ignored) {
+            // PlugWiki が先に止まっていても構わない
+        }
+    }
+
+    /** 画面の URL（PlugWiki が無い・古いときは null） */
+    public String appUrl(String name) {
+        try {
+            Object r = invoke("appUrl", new Class<?>[]{String.class}, name);
+            return r instanceof String s ? s : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static Object call(Object target, String method) throws ReflectiveOperationException {
+        return target.getClass().getMethod(method).invoke(target);
+    }
+
+    private static Viewer toViewer(Object v) throws ReflectiveOperationException {
+        if (v == null) return null;
+        return new Viewer((String) call(v, "getName"), (java.util.UUID) call(v, "getUuid"), (Boolean) call(v, "getAdmin"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Request toRequest(Object r) throws ReflectiveOperationException {
+        return new Request((String) call(r, "getMethod"), (String) call(r, "getPath"), (String) call(r, "getQuery"),
+                (java.util.Map<String, String>) call(r, "getHeaders"), (byte[]) call(r, "getBody"), toViewer(call(r, "getViewer")));
+    }
+
+    private static Socket toSocket(Object s) throws ReflectiveOperationException {
+        Class<?> c = s.getClass();
+        Method send = c.getMethod("send", String.class);
+        Method close = c.getMethod("close");
+        Method isOpen = c.getMethod("isOpen");
+        Method onMessage = c.getMethod("onMessage", java.util.function.Consumer.class);
+        Method onClose = c.getMethod("onClose", Runnable.class);
+        String path = (String) call(s, "getPath");
+        String query = (String) call(s, "getQuery");
+        Viewer viewer = toViewer(call(s, "getViewer"));
+        return new Socket() {
+            private Object run(Method m, Object... args) {
+                try {
+                    return m.invoke(s, args);
+                } catch (InvocationTargetException e) {
+                    if (e.getCause() instanceof RuntimeException re) throw re;
+                    throw new IllegalStateException(e.getCause());
+                } catch (IllegalAccessException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+
+            @Override public String path() { return path; }
+            @Override public String query() { return query; }
+            @Override public Viewer viewer() { return viewer; }
+            @Override public boolean isOpen() { return (Boolean) run(isOpen); }
+            @Override public void send(String text) { run(send, text); }
+            @Override public void close() { run(close); }
+            @Override public void onMessage(java.util.function.Consumer<String> listener) { run(onMessage, listener); }
+            @Override public void onClose(Runnable listener) { run(onClose, listener); }
+        };
+    }
+
+    /** onDisable で呼ぶ。送信待ちを最大 5 秒待ってから止める（出した画面もやめる） */
     @Override
     public void close() {
+        for (String name : java.util.List.copyOf(apps)) unregisterApp(name);
         for (java.util.function.Consumer<Object> l : downloadListeners) {
             try {
                 invoke("removeDownloadListener", new Class<?>[]{java.util.function.Consumer.class}, l);

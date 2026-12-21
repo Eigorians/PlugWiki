@@ -27,10 +27,16 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     /** 落とされた知らせを受け取るプラグイン（設定を読み直して中身が替わっても、付け直す） */
     private val downloadListeners = java.util.concurrent.CopyOnWriteArrayList<java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>>()
 
+    /** 登録された画面（設定を読み直して中身が替わっても、登録し直す） */
+    private val apps = java.util.concurrent.ConcurrentHashMap<String, com.eastcompany.eastsub.plugWiki.api.WikiApp>()
+
     private fun create(c: WikiConfig): PlugWikiApi = when (c.mode) {
         WikiConfig.Mode.SERVER -> PlugWikiCore(c, log)
         WikiConfig.Mode.RELAY -> RelayWiki(c.relayUrl, c.apiKey, log, c.relayRetrySeconds, c.publicUrl, c.serverId)
-    }.also { api -> downloadListeners?.forEach(api::addDownloadListener) }
+    }.also { api ->
+        downloadListeners?.forEach(api::addDownloadListener)
+        apps?.forEach { (name, app) -> runCatching { api.registerApp(name, app) } }
+    }
 
     @Synchronized
     fun start() {
@@ -71,11 +77,12 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     fun statusLine(): String = when (val w = current) {
         is PlugWikiCore -> {
             val state = if (w.isRunning) "起動中" else "停止中"
-            "メインモード / $state / ${config.host}:${config.port} / ${w.listPages().size} ページ"
+            "メインモード / $state / ${config.host}:${config.port} / ${w.listPages().size} ページ" +
+                w.apps.names().takeIf { it.isNotEmpty() }?.let { " / 画面 " + it.sorted().joinToString(", ") }.orEmpty()
         }
         is RelayWiki -> {
             val error = w.lastError?.let { " / 最後のエラー: $it" }.orEmpty()
-            "中継モード / 送り先 ${w.baseUrl} / 送信待ち ${w.pendingCount} 件$error"
+            "中継モード / 送り先 ${w.baseUrl} / 送信待ち ${w.pendingCount} 件$error" + w.appStatus()?.let { " / $it" }.orEmpty()
         }
         else -> "不明"
     }
@@ -96,9 +103,9 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     fun revertLines(r: PlugWikiCore.RevertResult): List<String> = RevertJson.lines(r)
 
     /** `/plugwiki edit`：Web で編集する許可のリンクを作る（中継モードは通信するので、メインスレッドで呼ばない） */
-    fun issueEditLink(by: String): PlugWikiCore.ImageResult = when (val w = current) {
-        is PlugWikiCore -> w.issueEditLink(by)
-        is RelayWiki -> w.issueEditLink(by)
+    fun issueEditLink(by: String, admin: Boolean = false, uuid: java.util.UUID? = null): PlugWikiCore.ImageResult = when (val w = current) {
+        is PlugWikiCore -> w.issueEditLink(by, admin, uuid)
+        is RelayWiki -> w.issueEditLink(by, admin, uuid)
         else -> PlugWikiCore.ImageResult(false, "編集の許可を出せません")
     }
 
@@ -207,6 +214,18 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     }
     override fun deleteDownload(name: String): Boolean = current.deleteDownload(name)
     override fun listDownloads() = current.listDownloads()
+
+    override fun registerApp(name: String, app: com.eastcompany.eastsub.plugWiki.api.WikiApp) {
+        current.registerApp(name, app)
+        apps[name] = app
+    }
+
+    override fun unregisterApp(name: String) {
+        apps.remove(name)
+        current.unregisterApp(name)
+    }
+
+    override fun appUrl(name: String): String = current.appUrl(name)
 
     companion object {
         /**

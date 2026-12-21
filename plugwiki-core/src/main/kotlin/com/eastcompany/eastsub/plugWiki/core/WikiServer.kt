@@ -8,6 +8,9 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.withCharset
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCallPipeline
+import io.ktor.server.application.install
+import io.ktor.server.websocket.pingPeriod
+import io.ktor.server.websocket.timeout
 import io.ktor.server.request.path
 import io.ktor.server.request.receiveChannel
 import io.ktor.utils.io.jvm.javaio.toInputStream
@@ -71,6 +74,14 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
     val previewLimit = RateLimiter(wiki.config.previewLimitPerMinute)
     val downloadLimit = RateLimiter(wiki.config.downloadLimitPerMinute)
     val tokenUses = TokenUses()
+    // 画面のページは中で何度も読み込むので、ページより多めに許す
+    val appLimit = RateLimiter(wiki.config.rateLimitPerMinute * 5)
+
+    install(io.ktor.server.websocket.WebSockets) {
+        pingPeriod = kotlin.time.Duration.parse("20s")
+        timeout = kotlin.time.Duration.parse("60s")
+        maxFrameSize = 32L * 1024 * 1024
+    }
 
     // IP ごとの回数制限。画像・CSS・JS と、API キー付きのプラグインからの通信は数えない
     intercept(ApplicationCallPipeline.Plugins) {
@@ -84,6 +95,8 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
     }
 
     routing {
+        appRoutes(wiki, appLimit)
+
         get("/") { call.respondPage(wiki, PagePaths.INDEX) }
 
         get("/pages/{path...}") {
@@ -187,9 +200,13 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
         // 中継モードのサーバーの /plugwiki edit。Web で編集する許可のリンクを作る
         post("/api/edit-link") {
             if (!call.authorized(wiki)) return@post call.respond(HttpStatusCode.Unauthorized)
-            val by = runCatching { Json.parseToJsonElement(call.receiveText()).jsonObject["by"]!!.jsonPrimitive.content }
-                .getOrNull()?.takeIf { it.isNotBlank() } ?: return@post call.respond(HttpStatusCode.BadRequest, "by がありません")
-            val r = wiki.issueEditLink(by)
+            val body = runCatching { Json.parseToJsonElement(call.receiveText()).jsonObject }.getOrNull()
+            val by = body?.get("by")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+                ?: return@post call.respond(HttpStatusCode.BadRequest, "by がありません")
+            // 古い中継は admin と uuid を送らない（管理者ではないとして扱う）
+            val admin = body["admin"]?.jsonPrimitive?.content == "true"
+            val uuid = body["uuid"]?.jsonPrimitive?.content?.let { runCatching { java.util.UUID.fromString(it) }.getOrNull() }
+            val r = wiki.issueEditLink(by, admin, uuid)
             val json = buildJsonObject {
                 put("ok", r.ok)
                 put("message", r.message)
@@ -656,7 +673,7 @@ private fun ApplicationCall.fromMinecraft(): Boolean =
     request.headers.names().any { it.startsWith("X-Minecraft-", ignoreCase = true) } ||
         request.headers[HttpHeaders.UserAgent].orEmpty().startsWith("Minecraft", ignoreCase = true)
 
-private val RATE_FREE_PREFIXES = listOf("/static/", EMOJI_PREFIX, "/files/", ImageInbox.PREFIX, "/favicon", DownloadStore.PREFIX)
+private val RATE_FREE_PREFIXES = listOf("/static/", EMOJI_PREFIX, "/files/", ImageInbox.PREFIX, "/favicon", DownloadStore.PREFIX, AppProtocol.PREFIX)
 
 /** 接続してきた相手の IP（X-Forwarded-For は信じない。偽れるため） */
 private fun downloadJson(d: com.eastcompany.eastsub.plugWiki.api.DownloadInfo) = buildJsonObject {
@@ -668,7 +685,7 @@ private fun downloadJson(d: com.eastcompany.eastsub.plugWiki.api.DownloadInfo) =
     put("updatedAt", d.updatedAt.toString())
 }
 
-private fun ApplicationCall.clientIp(): String = request.origin.remoteAddress
+internal fun ApplicationCall.clientIp(): String = request.origin.remoteAddress
 
 /** ファイルを送り、最後まで送れたか（途中で切れたか）を [done] に知らせる */
 private class TrackedFileContent(
@@ -732,7 +749,7 @@ private suspend fun ApplicationCall.respondTooMany() {
     respondText("アクセスが多すぎます。1 分ほど待ってから開き直してください。", ContentType.Text.Plain.withCharset(Charsets.UTF_8), HttpStatusCode.TooManyRequests)
 }
 
-private fun ApplicationCall.authorized(wiki: PlugWikiCore): Boolean {
+internal fun ApplicationCall.authorized(wiki: PlugWikiCore): Boolean {
     val key = wiki.config.apiKey
     if (key.isBlank()) return false
     val given = request.header(HttpHeaders.Authorization)?.removePrefix("Bearer ")?.trim() ?: return false

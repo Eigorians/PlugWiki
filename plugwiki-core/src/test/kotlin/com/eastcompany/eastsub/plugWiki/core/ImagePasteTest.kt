@@ -41,7 +41,7 @@ class ImagePasteTest {
     fun tokenIsSingleUseAndExpires() {
         val a = EditAccess(sessionTtl = Duration.ofDays(7), tokenTtl = Duration.ofMinutes(10))
         val now = Instant.parse("2026-01-01T00:00:00Z")
-        val t = a.issue("Steve", now)
+        val t = a.issue("Steve", now = now)
         assertTrue(t.length >= 40)
         val (sid, s) = assertNotNull(a.redeem(t, now))
         assertEquals("Steve", s.player)
@@ -50,11 +50,11 @@ class ImagePasteTest {
         assertNull(a.session(sid, now.plus(Duration.ofDays(8))))
         assertEquals("7 日", a.sessionLabel)
         // 10 分過ぎたトークンは使えない
-        val old = a.issue("Alex", now)
+        val old = a.issue("Alex", now = now)
         assertNull(a.redeem(old, now.plus(Duration.ofMinutes(11))))
         // もう一度出したら、前のリンクは使えない
-        val first = a.issue("Alex", now)
-        a.issue("Alex", now)
+        val first = a.issue("Alex", now = now)
+        a.issue("Alex", now = now)
         assertNull(a.redeem(first, now))
     }
 

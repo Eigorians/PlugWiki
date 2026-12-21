@@ -82,10 +82,10 @@ class PlugWikiPaper : JavaPlugin() {
     }
 
     /** /plugwiki edit：Web で編集する許可のリンク。中継モードは通信するので非同期で */
-    fun issueEditLink(by: String, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.ImageResult) -> Unit) {
+    fun issueEditLink(by: String, admin: Boolean, uuid: java.util.UUID, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.ImageResult) -> Unit) {
         server.scheduler.runTaskAsynchronously(this, Runnable {
-            val result = wiki.issueEditLink(by)
-            if (result.ok) logger.info("$by に Wiki を編集する許可のリンクを出しました")
+            val result = wiki.issueEditLink(by, admin, uuid)
+            if (result.ok) logger.info("$by に Wiki を編集する許可のリンクを出しました" + if (admin) "（管理者）" else "")
             server.scheduler.runTask(this, Runnable { done(result) })
         })
     }

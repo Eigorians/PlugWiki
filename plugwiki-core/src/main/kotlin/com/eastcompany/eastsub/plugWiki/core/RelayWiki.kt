@@ -83,8 +83,21 @@ class RelayWiki(
         log.info("中継モードで起動しました。ページは {} へ送ります", baseUrl)
     }
 
+    /** このサーバーの画面（/app/）。登録されたら、メインの Wiki へ線をつなぐ */
+    private val apps = AppConnector(this.baseUrl, apiKey, serverId, log)
+
+    override fun registerApp(name: String, app: com.eastcompany.eastsub.plugWiki.api.WikiApp) = apps.register(name, app)
+    override fun unregisterApp(name: String) = apps.unregister(name)
+    override fun appUrl(name: String): String = linkBaseUrl + AppProtocol.PREFIX + name + "/"
+
+    /** /plugwiki status 用：画面の名前と、メインの Wiki につながっているか */
+    fun appStatus(): String? = apps.names().takeIf { it.isNotEmpty() }?.let { names ->
+        "画面 ${names.sorted().joinToString(", ")}（" + (if (apps.connected) "つながっています" else "つながっていません" + (apps.lastError?.let { ": $it" } ?: "")) + "）"
+    }
+
     /** 止める前に、残っている分をもう一度だけ送ってみる（最大 5 秒） */
     fun stop() {
+        apps.stop()
         executor?.shutdownNow()
         executor = null
         flush(deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5))
@@ -128,8 +141,13 @@ class RelayWiki(
         mainCall("/api/logout", kotlinx.serialization.json.buildJsonObject { put("player", kotlinx.serialization.json.JsonPrimitive(player)) })
 
     /** `/plugwiki edit`：メインの Wiki に、Web で編集する許可のリンクを作ってもらう */
-    fun issueEditLink(by: String): PlugWikiCore.ImageResult =
-        mainCall("/api/edit-link", kotlinx.serialization.json.buildJsonObject { put("by", kotlinx.serialization.json.JsonPrimitive(by)) })
+    fun issueEditLink(by: String, admin: Boolean = false, uuid: java.util.UUID? = null): PlugWikiCore.ImageResult =
+        mainCall("/api/edit-link", kotlinx.serialization.json.buildJsonObject {
+            put("by", kotlinx.serialization.json.JsonPrimitive(by))
+            uuid?.let { put("uuid", kotlinx.serialization.json.JsonPrimitive(it.toString())) }
+            // 管理者かどうかは、このサーバーの権限で決める（メインは API キーで、このサーバーを信じる）
+            put("admin", kotlinx.serialization.json.JsonPrimitive(admin))
+        })
 
     /** メインの Wiki の API を呼び、`ok` / `message` / `url` の答えを受け取る */
     private fun mainCall(api: String, body: kotlinx.serialization.json.JsonObject): PlugWikiCore.ImageResult {

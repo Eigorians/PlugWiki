@@ -67,6 +67,9 @@ class PlugWikiVelocity @Inject constructor(
     override fun removeDownloadListener(listener: java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>) = wiki.removeDownloadListener(listener)
     override fun deleteDownload(name: String): Boolean = wiki.deleteDownload(name)
     override fun listDownloads() = wiki.listDownloads()
+    override fun registerApp(name: String, app: com.eastcompany.eastsub.plugWiki.api.WikiApp) = wiki.registerApp(name, app)
+    override fun unregisterApp(name: String) = wiki.unregisterApp(name)
+    override fun appUrl(name: String): String = wiki.appUrl(name)
 
     @Subscribe
     fun onShutdown(event: ProxyShutdownEvent) {
@@ -113,10 +116,10 @@ class PlugWikiVelocity @Inject constructor(
     }
 
     /** /vwiki edit：Web で編集する許可のリンク（中継モードは通信するので、別スレッドで） */
-    fun issueEditLink(by: String, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.ImageResult) -> Unit) {
+    fun issueEditLink(by: String, admin: Boolean, uuid: java.util.UUID, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.ImageResult) -> Unit) {
         proxy.scheduler.buildTask(this, Runnable {
-            val result = wiki.issueEditLink(by)
-            if (result.ok) logger.info("{} に Wiki を編集する許可のリンクを出しました", by)
+            val result = wiki.issueEditLink(by, admin, uuid)
+            if (result.ok) logger.info("{} に Wiki を編集する許可のリンクを出しました{}", by, if (admin) "（管理者）" else "")
             done(result)
         }).schedule()
     }

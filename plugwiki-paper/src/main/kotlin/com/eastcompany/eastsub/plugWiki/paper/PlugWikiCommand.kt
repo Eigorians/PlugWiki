@@ -128,7 +128,7 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
     /** Web で編集する許可のリンクを、クリックできる形でチャットに出す */
     private fun issueEditLink(sender: org.bukkit.command.CommandSender) {
         if (sender !is org.bukkit.entity.Player) return sender.sendMessage(Component.text("ゲーム内のプレイヤーだけが使えます", NamedTextColor.RED))
-        plugin.issueEditLink(sender.name) { r ->
+        plugin.issueEditLink(sender.name, sender.hasPermission(ADMIN), sender.uniqueId) { r ->
             var msg = Component.text(r.message, if (r.ok) NamedTextColor.GREEN else NamedTextColor.RED)
             r.url?.let { u ->
                 msg = msg.append(

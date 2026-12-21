@@ -130,7 +130,7 @@ class PlugWikiCommand(private val plugin: PlugWikiVelocity) : SimpleCommand {
     private fun issueEditLink(sender: com.velocitypowered.api.command.CommandSource) {
         val player = sender as? com.velocitypowered.api.proxy.Player
             ?: return sender.sendMessage(Component.text("ゲーム内のプレイヤーだけが使えます", NamedTextColor.RED))
-        plugin.issueEditLink(player.username) { r ->
+        plugin.issueEditLink(player.username, player.hasPermission(ADMIN), player.uniqueId) { r ->
             var msg = Component.text(r.message, if (r.ok) NamedTextColor.GREEN else NamedTextColor.RED)
             r.url?.let { u ->
                 msg = msg.append(

@@ -17,6 +17,8 @@ dependencies {
 
     implementation("io.ktor:ktor-server-cio:$ktorVersion")
     implementation("io.ktor:ktor-server-html-builder:$ktorVersion")
+    // プラグインの画面（/app/）の WebSocket と、中継のサーバーからの線
+    implementation("io.ktor:ktor-server-websockets:$ktorVersion")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
 
     implementation("org.jsoup:jsoup:1.24.1")

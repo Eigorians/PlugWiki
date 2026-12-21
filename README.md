@@ -161,6 +161,7 @@ wiki.putPage("ショップ", buildShopMarkdown()); // MyPlugin/ショップ。�
 | `downloadUrl(name, maxUses, validFor[, player])` | プレイヤーに渡す一時的なダウンロードの URL（回数と期限つき。通信しない）。player を付けると、落とされたときに知らせる |
 | `addDownloadListener(listener)` / `removeDownloadListener(listener)` | プレイヤー用の URL で zip が落とされたら知らせる（`DownloadEvent`：プレイヤー、落とした版の SHA-1、最後まで送れたか） |
 | `getDownload(name)` / `listDownloads()` / `deleteDownload(name)` | 配布している zip の情報・一覧・配布をやめる |
+| `registerApp(name, app)` / `unregisterApp(name)` / `appUrl(name)` | Wiki の `/app/<名前>/` に、プラグインの画面を出す（1.2.3 から。下の「プラグインの画面」） |
 
 ページ名は `/` 区切りで階層にできます（例: `shop/weapons`）。ページ名や画像が不正なときは `IllegalArgumentException` になります。
 
@@ -246,6 +247,35 @@ server.scheduler.runTaskAsynchronously(this, Runnable {
 - **GitHub にまだ無いとき**：上げ終わる前や、GitHub に届かないときは、今までどおりこの Wiki から配ります。3 回続けて失敗するとログに目立つように出します
 - **http:// の Wiki では、ゲームの中のパックは転送しません**：マイクラ（Java）は `http://` から `https://` への転送をたどれないので、`public-url` が `http://` のときは、ゲームが落とすパックはこの Wiki から配ります（チャットのリンクからブラウザーで落とす人は GitHub へ送ります）。ゲームの中のパックも GitHub から配るには、Wiki を `https://` で公開してください（Cloudflare や Caddy などを前に置く）
 - **トークン**：書き込みのできるキーなので、人に見せないでください。リポジトリを public にしても動きますが、URL を知った人は誰でも何回でも落とせます
+
+### プラグインの画面（`/app/<名前>/`）
+
+プラグインが、自分の画面（HTML・JavaScript・CSS）を Wiki の URL に出せます。中身も、クリックや入力の処理も、すべてプラグインが決めます。Wiki はアクセスを中身を見ずにプラグインへ渡し、誰が見ているかを教えるだけです。
+
+```kotlin
+wiki.registerApp("minkai", object : WikiApp {
+    override fun handle(request: AppRequest): AppResponse = when (request.path) {
+        "/" -> AppResponse.html(html)                       // 画面
+        "/save" -> { save(request.viewer, request.bodyText); AppResponse.text("ok") }
+        else -> AppResponse.notFound()
+    }
+    // 画面の JavaScript の new WebSocket("live") がつながる（リアルタイムのやりとり）
+    override fun onSocket(socket: AppSocket) {
+        socket.onMessage { text -> /* 入力が届いた */ }
+        socket.send("""{"type":"added"}""")
+    }
+})
+// onDisable で wiki.unregisterApp("minkai")
+```
+
+- **URL**：`<Wiki の URL>/app/minkai/` に出ます。Wiki のページに `#app(minkai)` と書くと、そこに埋め込めます（`#app(minkai/下のパス, 高さ)` も）。
+- **ポート**：中継モードの Paper でも、Paper の方からメインの Wiki へ WebSocket でつなぐので、ポートを開ける必要はありません。Wiki は今のポート（8080 など）だけで答えます。Paper が止まっているあいだは「サーバーにつながっていません」と出ます。
+- **見ている人**：`request.viewer` / `socket.viewer` に、名前・UUID・管理者か（`plugwiki.admin`。「Web での管理者」）が入ります。ゲームの `/wiki edit` のリンクを開いたブラウザーだけで、それ以外は `null` です。何を見せるか、誰に入力させるかは、プラグインが決めます。
+- **画面の中の URL は相対パスで書く**（`api/save`、`./style.css`、`new WebSocket("live")`）。最初に開いたとき、Wiki が URL を `/app/minkai/@<印>/` に移し、その印で見ている人を見分けます。`/app/minkai/...` のように `/` で始めると、印が外れて `viewer` が `null` になります。
+- **切り離し**：画面は Wiki から切り離して（sandbox）出します。画面の JavaScript からは Wiki のログインが使えず、Wiki のページを書き換えられません。プレイヤーの名前やチャットの文をそのまま HTML に入れてしまっても、Wiki は乗っ取られません（画面の中は、プラグインが気をつけます）。そのため、画面の中ではクッキーと localStorage が使えません。答えの `Set-Cookie` と `Content-Security-Policy` は Wiki が外します。
+- **大きさと時間**：送られてくる中身は 8 MB、答えは 16 MB まで。答えは 30 秒で打ち切ります。WebSocket は文字だけです。
+- `handle` と `onSocket` は PlugWiki のスレッドから呼びます。プレイヤーやワールドに触るときは、メインスレッドに移してください。
+- PlugWikiClient（版 8 から）にも `registerApp(name, app)` があり、plugin.yml のプラグインでも同じように使えます（`PlugWikiClient.App` / `Request` / `Response` / `Socket`）。試せる見本は、テキストボックスをみんなでリアルタイムに書くデモ（WikiAppDemo）です。
 
 ### Velocity のプラグインから使う
 
@@ -397,6 +427,15 @@ Windows の curl は、コマンドラインに直接書いた日本語を Shift
 | `/plugwiki edit`（`/plugwiki image` も同じ） | `plugwiki.edit`（初期値: 全員） | Web で編集できるようにするリンクを出す。開いたブラウザーでは 7 日間、保存がそのまま自分の名前で反映され、画像もコピー＆ペーストで貼れる |
 | `/plugwiki logout <プレイヤー>` | `plugwiki.admin` | その人の Web で編集する許可を、どのブラウザーの分もすべてやめる |
 | `/plugwiki revert <プレイヤー> [時間] [confirm]` | `plugwiki.admin` | その人が Web で書いた編集（時間を省くと 24 時間以内）をまとめて戻す。`confirm` なしは、戻す・消す・そのままのページの一覧を見せるだけ |
+
+### Web での管理者
+
+`/plugwiki edit` のリンクを出すとき、その人が `plugwiki.admin` を持っていれば、リンクに「管理者」の印が付きます（チャットの文の頭に【管理者】と出ます）。リンクを開いたブラウザーは、Web でも管理者として扱われます（「編集の許可」の画面に出ます）。
+
+- 独立サーバーの Wiki はゲームの権限を知らないので、中継のサーバーが API キーを付けて「この人は管理者」と伝えます。ゲームの権限は、LuckPerms でも OP でもかまいません。
+- 権限を外した人は、次にリンクを出したときから管理者ではなくなります。今のブラウザーの分は `/plugwiki logout <プレイヤー>` で切れます。
+- つながるサーバーがないときの予備として、独立サーバーの `PLUGWIKI_ADMINS`（`,` 区切りのプレイヤー名）に書いた人は、いつも管理者です。
+- 今はまだ、管理者だけができる Web の操作はありません。これから足すボタンなどで使います。
 
 荒らしにページを何枚も書き換えられたときは、`/plugwiki revert <プレイヤー>` で何が戻るかを確かめてから、`confirm` を付けて実行します。その人の後に誰も書いていないページは、その人が編集する前の版に戻ります。その人が作ったページは消えます。その人の後に別の人やプラグインが書き換えたページは戻さないので、編集記録から手で戻してください。戻した操作も編集記録に残ります。
 

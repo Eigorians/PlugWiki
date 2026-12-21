@@ -18,6 +18,11 @@ data class WikiConfig(
     val maxFileMb: Int = 5,
     /** ゲーム内の `/plugwiki edit` のリンクで付ける、Web で編集できる許可の日数 */
     val editSessionDays: Int = 7,
+    /**
+     * いつも管理者として扱うプレイヤー名（大文字・小文字は区別しない）。ふだんは、リンクを出したサーバーの
+     * plugwiki.admin の権限で決まる。これは、権限を渡せるサーバーがないときの予備
+     */
+    val admins: Set<String> = emptySet(),
     val apiKey: String,
     val host: String = "0.0.0.0",
     val port: Int = 8080,

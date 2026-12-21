@@ -110,6 +110,21 @@ interface PlugWikiApi {
 
     /** 配布している zip の一覧（ほかのサーバーが送ったものも含む。[DownloadInfo.server] で見分ける）。 */
     fun listDownloads(): List<DownloadInfo>
+
+    /**
+     * Wiki の `/app/<名前>/` に、プラグインの画面を出す（PlugWiki 1.2.3 から。[WikiApp] を見る）。
+     * 同じ名前を登録し直すと置き換える。プラグインを止めるときは [unregisterApp] する。
+     * 名前は英数字と `_` `-` だけ（1〜32 文字）。ネットワークの中でぶつからないよう、プラグイン名を使う。
+     * 中継モードでは、メインの Wiki につながるまで（数秒）は「サーバーにつながっていません」と出る。
+     * @throws IllegalArgumentException 名前が不正なとき
+     */
+    fun registerApp(name: String, app: WikiApp)
+
+    /** [registerApp] した画面をやめる。 */
+    fun unregisterApp(name: String)
+
+    /** 画面の公開 URL（`<Wiki の URL>/app/<名前>/`）。 */
+    fun appUrl(name: String): String
 }
 
 /**

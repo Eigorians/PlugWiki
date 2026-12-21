@@ -67,6 +67,7 @@ class MarkdownRenderer(
         .attributeProviderFactory { WikiAttributes() }
         .nodeRendererFactory { RegionRenderer(it) }
         .nodeRendererFactory { PartRenderer(it) }
+        .nodeRendererFactory { AppRenderer(it) }
         .nodeRendererFactory { InventoryDescRenderer(it) }
         .nodeRendererFactory { ColorSpanRenderer(it) }
         .nodeRendererFactory { InventoryRenderer(it, emojiExists) }
@@ -132,6 +133,7 @@ class MarkdownRenderer(
         val headings = mutableListOf<Heading>()
         val tocMarkers = mutableListOf<Paragraph>()
         val lsMarkers = mutableListOf<Pair<Paragraph, String>>()
+        val appMarkers = mutableListOf<Pair<Paragraph, AppBlock>>()
         val inventories = mutableListOf<InventoryBlock>()
         doc.accept(object : AbstractVisitor() {
             override fun visit(heading: Heading) {
@@ -148,9 +150,11 @@ class MarkdownRenderer(
                 val text = paragraph.firstChild
                 val marker = (text as? Text)?.takeIf { it.next == null }?.literal?.trim()
                 val ls = marker?.let { LS_MARKER.matchEntire(it) }
+                val app = marker?.let { AppBlock.parse(it) }
                 when {
                     marker != null && TOC_MARKER.matches(marker) -> tocMarkers += paragraph
                     ls != null -> lsMarkers += paragraph to ls.groupValues[1].trim()
+                    app != null -> appMarkers += paragraph to app
                     else -> visitChildren(paragraph)
                 }
             }
@@ -167,6 +171,10 @@ class MarkdownRenderer(
             marker.unlink()
         }
 
+        for ((marker, app) in appMarkers) {
+            marker.insertBefore(app)
+            marker.unlink()
+        }
         if (lsMarkers.isNotEmpty()) {
             val paths = pagePaths()
             for ((marker, prefix) in lsMarkers) {
@@ -590,6 +598,45 @@ private class PartRenderer(private val context: HtmlNodeRendererContext) : NodeR
             context.render(child)
             child = next
         }
+        html.tag("/div")
+        html.line()
+    }
+}
+
+/**
+ * プラグインの画面（`#app(名前)`、`#app(名前/下のパス)`、`#app(名前, 高さ)`）。
+ * /app/<名前>/ を、Wiki から切り離した枠（sandbox の iframe）で埋め込む。
+ */
+class AppBlock(val name: String, val path: String, val height: Int) : CustomBlock() {
+    val src: String get() = AppProtocol.PREFIX + name + "/" + path.split('/').filter { it.isNotEmpty() }
+        .joinToString("/") { java.net.URLEncoder.encode(it, Charsets.UTF_8).replace("+", "%20") }
+
+    companion object {
+        private val MARKER = Regex("""#app\(\s*([A-Za-z0-9_-]{1,32})(/[^,()]*)?\s*(?:,\s*(\d{2,4})\s*)?\)""")
+
+        fun parse(text: String): AppBlock? = MARKER.matchEntire(text)?.let { m ->
+            AppBlock(m.groupValues[1], m.groupValues[2].trim().trim('/'), (m.groupValues[3].toIntOrNull() ?: 480).coerceIn(60, 3000))
+        }
+    }
+}
+
+private class AppRenderer(private val context: HtmlNodeRendererContext) : NodeRenderer {
+    private val html = context.writer
+
+    override fun getNodeTypes(): Set<Class<out Node>> = setOf(AppBlock::class.java)
+
+    override fun render(node: Node) {
+        val app = node as AppBlock
+        html.line()
+        html.tag("div", context.extendAttributes(app, "div", mapOf("class" to "wiki-app", "data-app" to app.name)))
+        html.tag("iframe", mapOf(
+            "src" to app.src,
+            "title" to app.name,
+            "sandbox" to AppProtocol.SANDBOX,
+            "loading" to "lazy",
+            "style" to "height:${app.height}px",
+        ))
+        html.tag("/iframe")
         html.tag("/div")
         html.line()
     }

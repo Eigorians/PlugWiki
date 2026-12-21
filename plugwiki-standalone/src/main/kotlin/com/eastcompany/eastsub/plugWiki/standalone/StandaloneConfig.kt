@@ -56,6 +56,8 @@ internal object StandaloneConfig {
             filesDir = s("PLUGWIKI_FILES_DIR")?.let { Path.of(it) },
             inboxDir = s("PLUGWIKI_INBOX_DIR")?.let { Path.of(it) },
             editSessionDays = i("PLUGWIKI_EDIT_SESSION_DAYS", 7),
+            // いつも管理者として扱うプレイヤー名（, 区切り）。ふだんはリンクを出したサーバーの plugwiki.admin で決まる
+            admins = s("PLUGWIKI_ADMINS").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet(),
             mcEmoji = s("PLUGWIKI_MC_EMOJI")?.toBooleanStrictOrNull() ?: true,
             minecraftVersion = s("PLUGWIKI_MC_VERSION").orEmpty(),
             // リソースパックのフォルダ（; 区切りで複数）
@@ -140,6 +142,10 @@ internal object StandaloneConfig {
         #PLUGWIKI_ATWIKI_MENU_URL=
         #PLUGWIKI_ATWIKI_MENU_INTERVAL=5
         #PLUGWIKI_EDIT_SESSION_DAYS=7
+
+        # Web で管理者として扱う人。ふつうは書かなくてよい（/wiki edit のリンクを出したサーバーで
+        # plugwiki.admin を持っている人が、自動で管理者になる）。つながるサーバーがないときの予備（, 区切り）
+        #PLUGWIKI_ADMINS=
 
         # /plugwiki remote update で取りに行く GitHub のリポジトリ
         #PLUGWIKI_UPDATE_REPO=a-server-dev/PlugWiki

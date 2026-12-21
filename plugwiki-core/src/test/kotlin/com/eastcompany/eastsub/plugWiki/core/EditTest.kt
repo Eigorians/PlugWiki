@@ -257,11 +257,38 @@ class EditTest {
             val token = link.url!!.substringAfter(EditAccess.TOKEN_PREFIX)
             val sid = main.editAccess.redeem(token)!!.first
             assertEquals("Alex", main.editAccess.session(sid)!!.player)
+            assertFalse(main.isAdmin(main.editAccess.session(sid)))
+            // 中継のサーバーで管理者の人のリンクは、メインの Wiki でも管理者になる
+            val adminLink = node.issueEditLink("Boss", admin = true)
+            assertTrue(adminLink.ok, adminLink.message)
+            val adminSid = main.editAccess.redeem(adminLink.url!!.substringAfter(EditAccess.TOKEN_PREFIX))!!.first
+            assertTrue(main.isAdmin(main.editAccess.session(adminSid)))
             // 中継のサーバーの /plugwiki logout も、メインの Wiki の許可をやめる
             assertTrue(node.logoutPlayer("Alex").ok)
             assertNull(main.editAccess.session(sid))
         } finally {
             node.stop(); main.stop()
         }
+    }
+
+    @Test
+    fun adminFlagSurvivesRestartAndFallbackList() {
+        val dir = Files.createTempDirectory("plugwiki-admin")
+        val file = dir.resolve("sessions.json")
+        val a = EditAccess(file = file)
+        val boss = a.redeem(a.issue("Boss", admin = true))!!.first
+        val steve = a.redeem(a.issue("Steve"))!!.first
+        // 保存したファイルから読み直しても、管理者の印は残る
+        val b = EditAccess(file = file)
+        assertTrue(b.session(boss)!!.admin)
+        assertFalse(b.session(steve)!!.admin)
+
+        // 設定の admins に書いた人は、印がなくても管理者
+        val w = PlugWikiCore(
+            WikiConfig(pagesDir = dir.resolve("pages"), apiKey = "key", mcEmoji = false, admins = setOf("steve")),
+            log,
+        )
+        assertTrue(w.isAdmin(b.session(steve)))
+        assertFalse(w.isAdmin(null))
     }
 }
