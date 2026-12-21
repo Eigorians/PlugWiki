@@ -27,6 +27,14 @@ internal object DefaultPages {
         }
     }
 
+    /**
+     * 起動のたびに最新にするページ（記法ガイドと開発者向け）。ページ名 → 本文。
+     * トップページ・メニュー・サンプルは、それぞれの Wiki で書き換えて使うので入れない
+     */
+    fun guides(): List<Pair<String, String>> = PAGES.filter { it.first == "syntax" || it.first.startsWith("dev") }.mapNotNull { (resource, path) ->
+        DefaultPages::class.java.getResourceAsStream("/plugwiki/defaults/$resource.md")?.use { path to it.readBytes().toString(Charsets.UTF_8) }
+    }
+
     fun aiGuideTemplate(): String = resource("/plugwiki/ai-guide.md")
 
     /** 各プラグインにコピーして使う送信用のソース */

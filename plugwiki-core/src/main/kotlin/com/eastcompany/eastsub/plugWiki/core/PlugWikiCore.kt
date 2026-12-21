@@ -76,6 +76,7 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
             DefaultPages.install(store)
             log.info("初期ページを {} に作成しました", store.root)
         }
+        publishGuides()
         publishCommandList()
         try {
             server = WikiServer(this).also { it.start() }
@@ -145,6 +146,26 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
     /** プラグインがデータから作るページ（送るたびに丸ごと置き換わる） */
     override fun putPage(path: String, markdown: String) {
         write(path, markdown, Source.LIVE, null, writer = localWriter)
+    }
+
+    /**
+     * 記法ガイドと開発者向けのページを、この版の内容にする（説明ページと同じ扱いで、人が Web で直していれば上書きしない）。
+     * 前の版は最初の起動で作るだけで記録を付けていなかったので、記録に人の編集があれば、人の編集として扱い直す
+     */
+    private fun publishGuides() {
+        for ((path, text) in DefaultPages.guides()) {
+            try {
+                val m = metas.get(path)
+                if (m != null && m.kind != Source.RESOURCE && m.humanEdit == null) {
+                    m.history.lastOrNull { it.source == Source.HUMAN }?.let { last ->
+                        metas.update(path) { it.copy(kind = Source.RESOURCE, humanEdit = PageMeta.HumanEdit(last.by ?: "不明", MergeMark.truncate(last.at))) }
+                    }
+                }
+                write(path, text, Source.RESOURCE, null)
+            } catch (e: Exception) {
+                log.warn("「{}」を最新にできませんでした", path, e)
+            }
+        }
     }
 
     /** 一覧ページを自動で作るページ（`commands`）の中身が変わったら、作り直す */
