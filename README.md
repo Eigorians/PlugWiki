@@ -54,6 +54,7 @@ Wiki を Paper の外で、別のプロセス（独立サーバー）として�
    - メモリは 1GB（`-Xmx1g`）、CPU は 2 コア分（`-XX:ActiveProcessorCount=2`）を目安にします。
    - 起動スクリプトもあります：Windows は [`start.bat`](plugwiki-standalone/scripts/start.bat)、Linux は [`start.sh`](plugwiki-standalone/scripts/start.sh)。jar と同じフォルダーに置いて起動します（メモリ 1GB、CPU 2 コア分）。下の `remote restart` / `update` / `rollback` で終わると、スクリプトが起動し直します。
    - 設定は、起動した場所の `plugwiki.properties` に書きます。初回起動時に、書ける項目の説明つきの雛形ができます。API キーが空なら、作って書き足します。環境変数でも同じ名前で書けて、両方にあればファイルが勝ちます（`PLUGWIKI_CONFIG` でファイルの場所を変えられます）。
+   - ログは画面と、起動した場所の `logs/latest.log` の両方に出ます。日が変わるか 20MB を超えると `logs/2026-12-21-1.log.gz` のように縮めて、30 日分（合わせて 1GB まで）残します。置き場所は `-Dplugwiki.logs=フォルダー` で変えられます。
    - データは、今の `plugins/PlugWiki/` の `pages` と `files` を、`PLUGWIKI_DIR` と `PLUGWIKI_FILES_DIR` で指した場所に移します。
 2. **Paper 側**：PlugWiki の `config.yml` を `mode: relay` にし、`relay-url` に Wiki 本体の URL（例: `http://127.0.0.1:8090`）、`api-key` に Wiki 本体の `PLUGWIKI_API_KEY` を書きます。プラグインからのページと `/wiki edit` のリンクは、Wiki 本体に送られます。
 

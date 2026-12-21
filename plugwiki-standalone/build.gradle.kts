@@ -7,7 +7,8 @@ plugins {
 dependencies {
     implementation(project(":plugwiki-core"))
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
-    runtimeOnly("org.slf4j:slf4j-simple:2.0.17")
+    // ログ: 画面と logs/latest.log の両方に書く（設定は src/main/resources/logback.xml）
+    runtimeOnly("ch.qos.logback:logback-classic:1.5.18")
 
     testImplementation(kotlin("test"))
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

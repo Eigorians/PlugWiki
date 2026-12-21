@@ -62,6 +62,8 @@ Wiki（`{{WIKI_URL}}` の指示書・`/api/...`・ページ）を、依頼のた
 | `changelog` | 変更履歴のページ（`wiki/更新履歴.md`） | すべて |
 | `parts` | 部品：GUI の絵、はじめの値・値段・コマンドの表、画像など、プラグインが知っている事実を「部品」にして、ページに `#part(...)` で差し込む。部品は Web では編集できず、いつもプラグインの内容で最新になる。説明の文章は人が自由に直せるまま（「部品」の節） | GUI・設定の初期値・値段など、コードと食い違うと困る事実をページに書くもの |
 | `multi-server` | サーバーごとに中身が違うリアルタイムのページを、サーバー名の階層に分ける | リアルタイムのページがあり、複数のサーバーに入れるもの |
+| `download` | zip（リソースパックなど）を PlugWiki に配ってもらい、プレイヤーごとの一時的な URL で渡す（`putDownload`。PlugWiki 1.2.3 から） | リソースパックや配布物の zip を自分で配っているもの |
+| `app` | Wiki に自分の画面（`/app/名前/`）を出す。入力欄・ボタン・リアルタイムの表示など、中身も動きもプラグインが決める。ページには `#app(名前)` で埋め込める（「プラグインの画面」の節。PlugWiki 1.2.3 から） | ブラウザーから見たり操作したりできると便利なもの（設定・管理・投票・ショップの在庫など） |
 
 ### 新しい機能を使うか聞く
 
@@ -253,11 +255,14 @@ Kotlin でも同じ（`wiki.putPage("ショップ", buildString { ... })`）。
 | `putCommandPage(コマンド, 本文)` / `deleteCommandPage(コマンド)` | コマンドのページ（`commands/root/コマンド`）をコードから作る・消す。ふつうは `wiki/commands/` に置けばよい |
 | `putFile(名前, バイト列)` | 画像を送る（png / jpg / gif / webp） |
 | `pageUrl(名前)` | ページの URL（ゲーム内でクリックできるリンクを出すときに。PlugWiki が無ければ null） |
+| `fileUrl(名前)` | `putFile` で送った画像の URL（ゲーム内でリンクを出すときに。ページの中では使わず `/files/...` と書く）。PlugWiki が無ければ null |
 | `putDownload(ファイル名, zip のパス)` | zip（リソースパックなど）を PlugWiki に配ってもらう（PlugWiki 1.2.3 から）。ファイル名は `pack.zip` のように名前だけで、頭にプラグイン名が付く。裏で送り、`CompletableFuture<Download>` を返す（`sha1` が入る。PlugWiki が無ければ null）。古い PlugWiki や送れないときは失敗するので、自分で配る形に戻す |
 | `downloadUrl(ファイル名, プレイヤーの UUID)` | プレイヤーに渡す一時的な URL（3 回・30 分まで。`downloadUrl(ファイル名, 回数, 期限, UUID)` でも。UUID を付けないと知らせが来ない）。PlugWiki は既定でこの URL でしか配らないので、`Download` の `url` ではなく、送るたびにこれを作って `setResourcePack` に渡す。チャットにリンクを出すときも同じ。通信しないのでメインスレッドでよい。PlugWiki が無い・古ければ null |
 | `onDownloaded(e -> ...)` | プレイヤー用の URL で zip が落とされたら呼ばれる（`player`、`file`、落とした版の `sha1`、最後まで送れたか `completed`）。ブラウザーで落とした人もわかるので、パックを入れ替えたときに古い版の人へ知らせるのに使う。PlugWiki のスレッドから呼ばれる |
 | `getDownload(ファイル名)` / `deleteDownload(ファイル名)` / `isDownloadAvailable()` | 配っている zip の情報（メインスレッドでは呼ばない）・配布をやめる・PlugWiki が配布に対応しているか |
 | `getPage(名前)` | 今の本文（中継モードではネットワーク越しになるので、メインスレッドでは呼ばない） |
+| `registerApp(名前, app)` / `unregisterApp(名前)` | Wiki の `/app/名前/` に自分の画面を出す・やめる（「プラグインの画面」の節）。出せたら true。PlugWiki が無い・古ければ false |
+| `appUrl(名前)` | 画面の URL（ゲーム内でリンクを出すときに。PlugWiki が無い・古ければ null） |
 | `isAvailable()` | 同じサーバーに PlugWiki があるか |
 | `close()` | onDisable で呼ぶ |
 
@@ -293,6 +298,46 @@ summary: /sc で開く設定画面の GUI
 - 部品の中では `#part` は使えない（入れ子にしない）
 - 部品が無いときは、ページに「部品はまだありません」と出る。Wiki のページ一覧の下に、部品ごとに使っているページが出る（どのページからも使われていない部品は赤く出る）
 - 部品の中身は、コードを変えたら同じ作業の中で直してよい（人が編集しないので、「人の編集を取り込む」も依頼者への確認も要らない）
+
+### プラグインの画面
+
+`registerApp` すると、Wiki の `{{WIKI_URL}}/app/名前/` がこのプラグインの画面になる。HTML・JavaScript・CSS・画像・JSON など、返すものも、クリックや入力のときの動きも、すべてプラグインが決める（Wiki は中身を見ずに渡すだけ）。中継モードのサーバーでもポートを開けずに出せる。
+
+```
+// onEnable（publishResources の後など）
+wiki.registerApp("shop", new PlugWikiClient.App() {
+    @Override public PlugWikiClient.Response handle(PlugWikiClient.Request req) {
+        switch (req.path()) {
+            case "/": return PlugWikiClient.Response.html(PAGE_HTML);          // 画面の本体
+            case "/api/items": return PlugWikiClient.Response.json(itemsJson()); // fetch("api/items")
+            case "/api/buy": {
+                if (req.viewer() == null) return new PlugWikiClient.Response(403, "text/plain; charset=utf-8", "ログインしてください".getBytes(StandardCharsets.UTF_8), Map.of());
+                String item = req.params().get("item");
+                Bukkit.getScheduler().runTask(plugin, () -> buy(req.viewer().uuid(), item)); // ゲームに触るのはメインスレッドで
+                return PlugWikiClient.Response.json("{\"ok\":true}");
+            }
+            default: return PlugWikiClient.Response.notFound();
+        }
+    }
+    @Override public void onSocket(PlugWikiClient.Socket s) {          // new WebSocket(new URL("live", location.href))
+        sockets.add(s);                                                // 在庫が変わったら s.send(json) で全員に送る
+        s.onMessage(text -> { /* 画面からの入力 */ });
+        s.onClose(() -> sockets.remove(s));
+    }
+});
+```
+
+- 名前は英数字と `_` `-` だけ（32 文字まで）。プラグイン名を小文字にしたもの（`shop`、`smartchat`）を使うとぶつからない。画面が 2 つ以上あるなら、1 つの名前の下でパスを分ける（`/app/shop/admin`）
+- `req.path()` は `/app/名前` より後ろ（`/`、`/api/items`）。`req.params()` でクエリとフォームの中身、`req.bodyText()` で JSON などの本文が取れる
+- **見ている人**：`req.viewer()`（WebSocket は `s.viewer()`）に、名前・UUID・管理者か（`admin`。ゲームで `plugwiki.admin` を持っている）が入る。ゲームで `/wiki edit` のリンクを開いたブラウザーだけで、それ以外は `null`。書き換え・購入など人によって許すことを変える操作は、必ず viewer で確かめる（画面の JavaScript から送られてくる名前は信じない）
+- **URL は相対パスで書く**：`fetch("api/items")`、`<link href="style.css">`、`<form action="buy">`、`new WebSocket(new URL("live", location.href).href.replace(/^http/, "ws"))`。`/` で始めると Wiki の一番上を指し、見ている人が分からなくなる
+- **画面は Wiki から切り離して出る**（sandbox）。クッキー・localStorage・sessionStorage は使えない（覚えておくものはプラグインが持ち、人は viewer の UUID で見分ける）。答えの `Set-Cookie` は Wiki が外す。画面の JavaScript から Wiki のページやログインには触れない。外部の CDN のスクリプトや画像、`alert`/`confirm`、新しいタブで開く、ダウンロードは使える
+- **スレッド**：`handle` と `onSocket`・`onMessage` は PlugWiki のスレッドから呼ばれる。プレイヤー・ワールド・インベントリに触るときは `Bukkit.getScheduler().runTask` でメインスレッドへ渡す。`handle` は 30 秒以内に返す（ゲームの処理を待つなら `callSyncMethod(...).get(5, SECONDS)` など）。`s.send` はどのスレッドから呼んでもよい
+- **HTML に入れる文字はエスケープする**：プレイヤーの名前・チャット・アイテム名などをそのまま HTML に入れない（`&` `<` `>` `"` を置き換える。JavaScript では `textContent` を使う）。Wiki は守られるが、その画面の中では悪さができてしまう
+- 大きさの上限：送られてくるのは 8MB、返すのは 16MB まで
+- サーバーやプラグインが止まっているあいだは、Wiki が「つながっていません」と出す。`onDisable` の `wiki.close()` で画面もやめる
+- Wiki のページには `#app(名前)` だけの行で埋め込める（`#app(名前/パス, 高さ)`。高さは px で、省くと 480）。説明ページ（`wiki/` の .md）に置き、画面の使い方の説明はその周りに書く
+- ゲーム内でリンクを出すときは `wiki.appUrl("shop")` を使う（Wiki の URL をコードに書かない）
 
 ### コマンドのページ
 
@@ -383,7 +428,7 @@ summary: /sc で開く設定画面の GUI
 - ページ同士のリンク: `[[ページ名]]` または `[[表示名>ページ名]]`（プラグインのページなら `[[表示名>{{root}}/ページ名]]`）
 - 外部リンク: `[[表示名>https://...]]` または `[表示名](https://...)`
 - Wiki 内のページへのリンクに URL（`{{WIKI_URL}}/pages/...` など）を書かない。必ず `[[表示名>ページ名]]` を使う（ドメインは PlugWiki が受け持つので、URL が変わってもリンクが壊れない）
-- 画像: `![説明](/files/{{root}}/ファイル名)`。こちらもドメインを付けない
+- 画像: `![説明](/files/{{root}}/ファイル名)`。こちらもドメインを付けない。大きさは説明の後ろに `|` で書く（`![ボール|200](...)` は横 200px、`|50%` は本文の幅の半分、`|200x100` は横と縦）
 - 文字の色: `&color(色){文字}`（背景も付けるなら `&color(文字の色,背景色){文字}`）。色は `red` などの英語の名前か `#ff0000`。文字の大きさは `&size(24){文字}`（8〜64 の px）。表のマスは、先頭に `BGCOLOR(色):`（背景）や `COLOR(色):`（文字）を書く。色は大事なところだけに使う
 - アイテムの表示名などに付いたマイクラの書式記号（`§b`、`§l` など）は、そのまま書いてよい（Wiki が色・太字にして見せる。インベントリの絵の「表示名」と、ページのタイトルでは記号を取り除く）。Adventure の `Component` は `LegacyComponentSerializer.legacySection().serialize(c)` で `§` の付いた文字にできる。色が要らなければ `PlainTextComponentSerializer.plainText().serialize(c)`
 - Minecraft のアイテム・ブロックは `:名前:` で絵文字（ゲームの画像）として表示できる
@@ -397,6 +442,7 @@ summary: /sc で開く設定画面の GUI
 - `#contents` だけの行 → そこに見出しの目次が入る（見出しの絵文字は目次にも絵で出る。太字や色は外れて文字になる）
 - `#ls(階層)` だけの行 → その階層の下のページの一覧が入る
 - `#region` または `#region(タイトル)` から `#endregion` まで → 折りたたみ（それぞれ単独の行に書く）
+- `#app(名前)` だけの行 → プラグインの画面を埋め込む（「プラグインの画面」の節）
 - インベントリの画面（プラグインのメニュー・ショップ・レシピ）は、画像ではなく ```` ```inventory ```` のブロックで、ゲームと同じ見た目に描ける。ゲーム内の GUI を説明するときはこれを使う
   - ```` ```inventory チェスト 3段 「タイトル」 ```` の中に、1 行 1 段、`|` 区切りで 9 マス。マスは `アイテム*個数#番号「表示名」`（アイテムは絵文字の名前。個数・番号・表示名は省ける。空のマスは空のまま）
   - 番号はマスの左上に出る。**GUI のすぐ下（空行 1 つだけ空けて）に番号付きリスト**（`1. 説明`）を書くと、その番号の説明になる。説明は長文でよい（何が起きるか、条件、値段など）。同じ番号を複数のマスに付けてよい（飾りのガラス板など）
