@@ -60,8 +60,6 @@ internal object StandaloneConfig {
             admins = s("PLUGWIKI_ADMINS").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet(),
             mcEmoji = s("PLUGWIKI_MC_EMOJI")?.toBooleanStrictOrNull() ?: true,
             minecraftVersion = s("PLUGWIKI_MC_VERSION").orEmpty(),
-            // リソースパックのフォルダ（; 区切りで複数）
-            resourcePackDirs = s("PLUGWIKI_RESOURCE_PACKS").orEmpty().split(';').map { it.trim() }.filter { it.isNotEmpty() }.map { Path.of(it) },
             apiKey = apiKey,
             host = s("PLUGWIKI_HOST") ?: "0.0.0.0",
             port = i("PLUGWIKI_PORT", 8080),
@@ -135,8 +133,6 @@ internal object StandaloneConfig {
         # 絵文字とテクスチャ
         #PLUGWIKI_MC_EMOJI=true
         #PLUGWIKI_MC_VERSION=
-        # リソースパックのフォルダ（; 区切り）
-        #PLUGWIKI_RESOURCE_PACKS=
 
         # atwiki のメニューを取り込む
         #PLUGWIKI_ATWIKI_MENU_URL=

@@ -58,7 +58,7 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
 
     internal fun textures(): McTextures? = textures
 
-    /** リソースパックのアイテムの絵文字（設定にフォルダが無ければ null） */
+    /** リソースパックのアイテムの絵文字（プラグインが配っている zip から作る） */
     @Volatile
     private var packEmoji: ResourcePackEmoji? = null
 
@@ -69,10 +69,8 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
         if (config.mcEmoji) {
             textures = McTextures(config.resolvedTexturesDir, config.minecraftVersion, log).also { it.start() }
         }
-        if (config.resourcePackDirs.isNotEmpty()) {
-            packEmoji = ResourcePackEmoji(config.resourcePackDirs, config.resolvedPackEmojiDir, log, { textures }, ::publishPackEmojiPage)
-                .also { it.start() }
-        }
+        packEmoji = ResourcePackEmoji({ downloads.list().mapNotNull { downloads.file(it.name) } }, config.resolvedPackEmojiDir, log, { textures }, ::publishPackEmojiPage)
+            .also { it.start() }
         if (store.isEmpty()) {
             DefaultPages.install(store)
             log.info("初期ページを {} に作成しました", store.root)
@@ -226,14 +224,14 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
         checkServing()
         noteServer(config.serverId, instanceId)
         val full = config.serverId + "/" + name
-        return java.nio.file.Files.newInputStream(file).use { info(downloads.put(full, it)) }.also { github?.changed(full) }
+        return java.nio.file.Files.newInputStream(file).use { info(downloads.put(full, it)) }.also { github?.changed(full); packEmoji?.refresh() }
     }
 
     /** HTTP で届いた zip を置く（中継モードのサーバーから。[fullName] は `サーバー ID/プラグイン名/ファイル名.zip`） */
     internal fun putDownloadFrom(fullName: String, input: java.io.InputStream, instance: String?): com.eastcompany.eastsub.plugWiki.api.DownloadInfo {
         require(DownloadStore.validName(fullName)) { DownloadStore.NAME_RULE + ": " + fullName }
         if (instance != null) noteServer(fullName.substringBefore('/'), instance)
-        return info(downloads.put(fullName, input)).also { github?.changed(fullName) }
+        return info(downloads.put(fullName, input)).also { github?.changed(fullName); packEmoji?.refresh() }
     }
 
     override fun getDownload(name: String): com.eastcompany.eastsub.plugWiki.api.DownloadInfo? =
@@ -286,7 +284,7 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
     }
 
     /** `サーバー ID/プラグイン名/ファイル名.zip` で消す（中継モードのサーバーから） */
-    internal fun deleteDownloadFull(fullName: String): Boolean = downloads.delete(fullName).also { if (it) github?.deleted(fullName) }
+    internal fun deleteDownloadFull(fullName: String): Boolean = downloads.delete(fullName).also { if (it) { github?.deleted(fullName); packEmoji?.refresh() } }
 
     // ---- GitHub に上げて、そこから配る ----
 
@@ -913,7 +911,7 @@ private val GITHUB_ONLY = Regex("""<!-- github-only -->[\s\S]*?<!-- /github-only
 internal fun packEmojiPage(names: List<String>, failed: List<String>, packs: List<String>): String = buildString {
     appendLine("# ${PagePaths.PACK_EMOJI}")
     appendLine()
-    appendLine("このページは、サーバーのリソースパックから PlugWiki が自動で作っています（リソースパックが変わると作り直すので、編集はできません）。")
+    appendLine("このページは、プラグインが配っているリソースパック（zip）から PlugWiki が自動で作っています（zip が変わると作り直すので、編集はできません）。")
     appendLine()
     appendLine("本文に `:名前空間.ID:` と書くと、そのアイテムの絵文字になります" +
         (names.firstOrNull()?.let { "（例: `:$it:` → :$it:）" } ?: "") + "。[絵文字一覧](/emoji) ではクリックで名前をコピーできます。")

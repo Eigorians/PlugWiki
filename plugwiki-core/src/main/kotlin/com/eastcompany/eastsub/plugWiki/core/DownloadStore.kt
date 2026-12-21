@@ -49,12 +49,15 @@ internal class DownloadStore(val dir: Path, private val maxBytes: Long) {
                 }
             }
             require(total >= 4 && isZipHeader(head)) { "zip ではありません: $name" }
+            val sha1 = md.digest().toHex()
+            // 同じ中身なら置き換えない（更新日時が変わると、リソースパックの絵文字を描き直すことになるため）
+            get(name)?.let { if (it.sha1 == sha1 && it.size == total) return it }
             try {
                 Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
             } catch (_: AtomicMoveNotSupportedException) {
                 Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
             }
-            val entry = Entry(name, md.digest().toHex(), total, Files.getLastModifiedTime(target).toInstant())
+            val entry = Entry(name, sha1, total, Files.getLastModifiedTime(target).toInstant())
             cache[name] = stamp(target) to entry
             return entry
         } finally {

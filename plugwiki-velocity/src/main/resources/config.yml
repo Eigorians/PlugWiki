@@ -100,12 +100,4 @@ mc-emoji: true
 # 画像のバージョン（例: 26.3）。空なら最新のリリース
 minecraft-version: ""
 
-# リソースパックのアイテム（assets/<名前空間>/items/<ID>.json）を絵文字に使う。書き方は :名前空間.ID:（例: :casino.chips.red:）
-# 下のフォルダに入れた .zip を読みます（展開したフォルダは読みません）。フォルダが無ければ作ります
-#   resourcepacks : サーバーのリソースパック。シンボリックリンクで、zip のある場所につないでも構いません
-#   addon         : 追加のリソースパック
-# 上のフォルダが優先（同じアイテムが複数の zip にあるときは、先に見つかったもの。フォルダの中は名前順）
-# PlugWiki は zip を読むだけで、何も書き込みません。描いた絵は pack-emoji フォルダに保存します
-# 読み込みが済むと、全部の絵文字を並べたページ「リソースパックの絵文字」を自動で作ります
-# 使わないときは []。ほかの場所も読むときは、例: ["resourcepacks", "addon", "/srv/packs"]
-resource-pack-dirs: ["resourcepacks", "addon"]
+# リソースパックのアイテム（:casino.chips.red: など）の絵文字は、プラグインが配っている zip（putDownload）から自動で作ります（設定は要りません）

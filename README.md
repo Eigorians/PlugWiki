@@ -335,23 +335,15 @@ Web で編集するには、まずマイクラで `/wiki edit`（プロキシで
 サーバーのリソースパックにあるアイテム（`assets/<名前空間>/items/<ID>.json`、`item_model` で使うもの）も絵文字にできます。書き方は `:名前空間.ID:` です（`casino:chips/red` → `:casino.chips.red:`）。
 見た目を `custom_model_data` の文字で分けているアイテムは、分けた先ごとに `:名前空間.ID.文字:` でも使えます（名札の `app_chat` → `:minecraft.name_tag.app_chat:`）。ゲームのアイテムを上書きしたものでも使えます。
 
-- `plugins/PlugWiki/resourcepacks` と `plugins/PlugWiki/addon` に入れた **`.zip`** を読みます（展開したフォルダは読みません）。フォルダが無ければ作ります。読む場所は `config.yml` の `resource-pack-dirs` で変えられます（上が優先。`[]` で無効）
-- `resourcepacks` は、シンボリックリンクでサーバーのリソースパックの zip がある場所につないでも構いません
+- プラグインが PlugWiki に配ってもらっている **zip**（`putDownload`。「zip の配布」）を読みます。リソースパックを配るプラグイン（ResourcePackFlow など）を入れておけば、設定は要りません。中継のサーバーから配った zip も、メインの Wiki が読みます
+- zip が届いたとき・差し替えられたとき・配るのをやめたときに、自動で読み直します。同じアイテムが複数の zip にあるときは、名前（`サーバー ID/プラグイン名/ファイル名.zip`）の順で先のものを使います
 - PlugWiki は zip を**読むだけ**で、何も書き込みません。描いた絵は `plugins/PlugWiki/pack-emoji/` に保存します
-- 起動時に裏で名前の一覧を作り、全部の絵を用意します（Web サーバーの起動は待たせません）。描いた絵は保存して次からはそれを使うので、2 回目からはほとんど時間がかかりません。パックが変わったとき（ファイルの大きさや更新日時が変わったとき）だけ描き直します
+- 裏で名前の一覧を作り、全部の絵を用意します（Web サーバーの起動は待たせません）。描いた絵は保存して次からはそれを使うので、2 回目からはほとんど時間がかかりません。zip が変わったときだけ描き直します
+- 以前の `resource-pack-dirs`（独立サーバーは `PLUGWIKI_RESOURCE_PACKS`）のフォルダーは読まなくなりました。設定に残っていても無視します
 - 用意が済むと、全部の絵文字を名前空間ごとに表で並べたページ「リソースパックの絵文字」を自動で作ります（パックが変わると作り直します。編集はできません）。描けなかったアイテムもそのページの最後に並びます
 - 複数のモデルを重ねるもの（`composite`）は重ねて描き、条件で変わるもの（`select` など）はインベントリでの見た目かふだんの見た目を描きます
 - 立体のモデル（`elements`）は、インベントリと同じ向き（`display.gui`）で描きます
 - `minecraft` の名前空間のアイテムはゲームの絵文字のまま（パックで変えない）です。古い形式（`custom_model_data` の `overrides`）には対応していません
-
-```powershell
-# 既にできた空の resourcepacks フォルダを消してから、zip のある場所につなぐ
-New-Item -ItemType SymbolicLink -Path plugins\PlugWiki\resourcepacks -Target D:\server\resourcepacks
-```
-
-```sh
-ln -s /srv/minecraft/resourcepacks plugins/PlugWiki/resourcepacks
-```
 
 ## インベントリ（GUI）
 

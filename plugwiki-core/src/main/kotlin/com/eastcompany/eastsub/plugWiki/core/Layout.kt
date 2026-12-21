@@ -348,7 +348,7 @@ internal suspend fun ApplicationCall.respondEmojiList(wiki: PlugWikiCore) {
                 h2 { +"リソースパックのアイテム" }
                 when {
                     !packs.isReady -> p { +"リソースパックを読んでいます。しばらくしてから開き直してください。" }
-                    packNames.isEmpty() -> p { +"設定のフォルダに、アイテム（assets/<名前空間>/items）のあるリソースパックが見つかりませんでした。" }
+                    packNames.isEmpty() -> p { +"プラグインが配っている zip（putDownload）に、アイテム（assets/<名前空間>/items）のあるリソースパックがありません。" }
                     else -> {
                         p {
                             +"リソースパック ${packs.packCount} 個のアイテムです。"

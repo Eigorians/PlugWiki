@@ -45,8 +45,6 @@ data class WikiConfig(
     val texturesDir: Path? = null,
     /** PlugWiki 本体の jar。あれば /download/PlugWiki.jar で配る（連携するプラグインのテスト用） */
     val pluginJar: Path? = null,
-    /** アイテムを絵文字にするリソースパックの zip を入れるフォルダ（zip は読むだけ。フォルダは無ければ作る）。上にあるものが優先 */
-    val resourcePackDirs: List<Path> = emptyList(),
     /** 1 つの IP から 1 分間に受け付けるページの数（画像・CSS・JS と、API キー付きのプラグインからの通信は数えない）。0 で制限しない */
     val rateLimitPerMinute: Int = 120,
     /** 1 つの IP から 1 分間に受け付ける、編集画面のプレビューと保存の数。0 で制限しない */
@@ -81,8 +79,6 @@ data class WikiConfig(
 
     companion object {
         /** リソースパックの zip を読むフォルダ（プラグインのフォルダの中）。設定に書いていないときに使う */
-        val DEFAULT_PACK_DIRS = listOf("resourcepacks", "addon")
-
         /** server-id として使えるか（英数字と . _ - で 64 文字まで） */
         fun validServerId(id: String): Boolean = DownloadStore.validServerId(id)
 
@@ -114,7 +110,7 @@ data class WikiConfig(
     val resolvedInboxDir: Path
         get() = inboxDir?.toAbsolutePath()?.normalize() ?: pagesDir.toAbsolutePath().normalize().resolveSibling("image-inbox")
 
-    /** リソースパックの絵文字を描いて保存しておく場所（リソースパックのフォルダとは別） */
+    /** リソースパックの絵文字を描いて保存しておく場所（配る zip の置き場とは別） */
     val resolvedPackEmojiDir: Path
         get() = pagesDir.toAbsolutePath().normalize().resolveSibling("pack-emoji")
 

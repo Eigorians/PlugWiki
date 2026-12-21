@@ -186,9 +186,6 @@ class PlugWikiVelocity @Inject constructor(
             texturesDir = dataDir.resolve("textures"),
             // /download/PlugWiki.jar はテストサーバー用の Paper 版なので、Velocity 版の jar は配らない（GitHub を案内する）
             pluginJar = null,
-            // 書いていなければ resourcepacks と addon（[] と書けば使わない）
-            resourcePackDirs = (if ("resource-pack-dirs" in c) (c["resource-pack-dirs"] as? List<*>).orEmpty().map { it.toString() } else WikiConfig.DEFAULT_PACK_DIRS)
-                .map { it.trim() }.filter { it.isNotEmpty() }.map { dataDir.resolve(it) },
             apiKey = apiKey,
             host = str("host", "0.0.0.0"),
             port = int("port", 8080),

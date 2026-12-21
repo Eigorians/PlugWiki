@@ -148,9 +148,6 @@ class PlugWikiPaper : JavaPlugin() {
             minecraftVersion = c.getString("minecraft-version", "")!!.ifBlank { server.minecraftVersion },
             texturesDir = dataFolder.toPath().resolve("textures"),
             pluginJar = file.toPath(),
-            // 書いていなければ resourcepacks と addon（[] と書けば使わない）
-            resourcePackDirs = (if (c.isSet("resource-pack-dirs")) c.getStringList("resource-pack-dirs") else WikiConfig.DEFAULT_PACK_DIRS)
-                .map { it.trim() }.filter { it.isNotEmpty() }.map { dataFolder.toPath().resolve(it) },
             apiKey = apiKey,
             host = c.getString("host", "0.0.0.0")!!,
             port = c.getInt("port", 8080),

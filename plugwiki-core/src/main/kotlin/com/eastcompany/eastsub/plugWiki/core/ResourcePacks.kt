@@ -6,7 +6,6 @@ import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.zip.ZipFile
 import kotlin.io.path.exists
-import kotlin.io.path.extension
 import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
@@ -18,8 +17,8 @@ import kotlin.io.path.name
  * 読むたびに開いて閉じる（開いたままにすると、Windows ではサーバー側で zip を差し替えられなくなるため）。
  */
 internal class PackSource(val path: Path) {
-    /** 表示用の名前 */
-    val name: String get() = path.name
+    /** 表示用の名前（`プラグイン名/ファイル名.zip`） */
+    val name: String get() = path.parent?.fileName?.let { "$it/${path.name}" } ?: path.name
 
     /** パックの中のファイルを読む（`assets/casino/items/chip.json` など）。無ければ null */
     fun read(rel: String): ByteArray? = ZipFile(path.toFile()).use { z ->
@@ -40,19 +39,6 @@ internal class PackSource(val path: Path) {
 
     /** 中身が変わったかを見分けるための値（大きさと更新日時から作る。中身は読まない） */
     fun fingerprint(): String = "zip:${path}:${Files.size(path)}:${path.getLastModifiedTime().toMillis()}"
-
-    companion object {
-        /**
-         * 指定のフォルダの中の `.zip` を名前順に探す（指定が zip そのものなら、それ 1 つ）。
-         * 展開したフォルダや、下のフォルダの中は読まない。シンボリックリンクはたどる。
-         */
-        fun scan(dir: Path): List<PackSource> {
-            if (dir.isRegularFile() && dir.extension.equals("zip", true)) return listOf(PackSource(dir))
-            if (!dir.isDirectory()) return emptyList()
-            return dir.listDirectoryEntries().filter { it.isRegularFile() && it.extension.equals("zip", true) }
-                .sortedBy { it.name.lowercase() }.map(::PackSource)
-        }
-    }
 }
 
 /**
@@ -65,10 +51,12 @@ internal class PackSource(val path: Path) {
  * - 起動時は別のスレッドで、名前の一覧を作ってから全部の絵を用意する（保存した絵があれば描かない）。終わったら [onReady] を呼ぶ
  * - 絵は描いたら `cacheDir` に保存し、次からはそれを使う
  * - 保存場所はパックの中身から作った値ごとに分けるので、パックが変わったら描き直す（古い絵は消す）
- * - 読むのは zip だけ。同じアイテムが複数のパックにあるときは、先に見つかったパック（設定の上のフォルダ、フォルダの中は名前順）を使う
+ * - 読むのは、プラグインが配っている zip（putDownload）。同じアイテムが複数のパックにあるときは、[sources] の先のものを使う
+ * - 配る zip が増えたり変わったり消えたりしたら [refresh] で読み直す（別のスレッドで。続けて呼ばれたらまとめて 1 回）
  */
 class ResourcePackEmoji(
-    private val dirs: List<Path>,
+    /** 読む zip（今あるものを毎回聞く） */
+    private val sources: () -> List<Path>,
     cacheDir: Path,
     private val log: Logger,
     /** ゲームの画像やモデル（親モデル `block/block` など）を探す */
@@ -90,7 +78,9 @@ class ResourcePackEmoji(
     @Volatile
     private var cacheKey: String = ""
 
-    private var thread: Thread? = null
+    @Volatile
+    private var worker: java.util.concurrent.ExecutorService? = null
+    private val queued = java.util.concurrent.atomic.AtomicBoolean(false)
     private val renderLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
 
     /** 描けなかったアイテム（絵文字にしない） */
@@ -107,37 +97,44 @@ class ResourcePackEmoji(
     fun names(): List<String> = index.keys.filter { it !in failed }.sorted()
     fun failedNames(): List<String> = failed.sorted()
 
-    /** 起動時: 別のスレッドで名前の一覧だけ作る（Web サーバーの起動を待たせない） */
+    /** 起動時: 別のスレッドで読む（Web サーバーの起動を待たせない） */
     fun start() {
-        if (dirs.isEmpty()) return
-        thread = Thread({
-            try {
-                scan()
-                // 親モデルやゲームの画像を使うので、ゲームの画像の取得（初回だけ）が済むまで待つ（最大 10 分）
-                vanilla()?.let { v -> repeat(1200) { if (!v.isReady) Thread.sleep(500) } }
-                prepareAll()
-                if (!Thread.currentThread().isInterrupted) onReady(this)
-            } catch (e: InterruptedException) {
-                // 止められた
-            } catch (e: Exception) {
-                log.warn("リソースパックを読めませんでした", e)
+        worker = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "PlugWiki-ResourcePacks").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
+        }
+        refresh()
+    }
+
+    /** 配る zip が変わったときに呼ぶ。別のスレッドで読み直し、絵を用意する */
+    fun refresh() {
+        val w = worker ?: return
+        if (!queued.compareAndSet(false, true)) return
+        runCatching {
+            w.execute {
+                queued.set(false)
+                try {
+                    scan()
+                    // 親モデルやゲームの画像を使うので、ゲームの画像の取得（初回だけ）が済むまで待つ（最大 10 分）
+                    vanilla()?.let { v -> repeat(1200) { if (!v.isReady) Thread.sleep(500) } }
+                    prepareAll()
+                    if (!Thread.currentThread().isInterrupted) onReady(this)
+                } catch (e: InterruptedException) {
+                    // 止められた
+                } catch (e: Exception) {
+                    log.warn("リソースパックを読めませんでした", e)
+                }
             }
-        }, "PlugWiki-ResourcePacks").apply { isDaemon = true; priority = Thread.MIN_PRIORITY; start() }
+        }.onFailure { queued.set(false) }
     }
 
     fun stop() {
-        thread?.interrupt()
-        thread = null
+        worker?.shutdownNow()
+        worker = null
     }
 
     internal fun scan() {
-        val found = dirs.flatMap { d ->
-            // 読む場所のフォルダが無ければ作る（zip を入れる場所。中のリソースパックには書き込まない）
-            if (!d.exists() && !d.extension.equals("zip", true)) {
-                runCatching { Files.createDirectories(d) }.onFailure { log.warn("フォルダを作れませんでした: {}", d, it) }
-            }
-            runCatching { PackSource.scan(d) }.getOrElse { log.warn("リソースパックのフォルダを読めませんでした: {}", d, it); emptyList() }
-        }
+        val found = runCatching { sources() }.getOrElse { log.warn("配っている zip の一覧を読めませんでした", it); emptyList() }
+            .filter { it.isRegularFile() }.map(::PackSource)
         val map = LinkedHashMap<String, Entry>()
         // 分けた先の絵文字は、本物のアイテムの名前とぶつかったら本物を優先するので、後で足す
         val cases = LinkedHashMap<String, Entry>()
@@ -165,7 +162,7 @@ class ResourcePackEmoji(
         index = map
         cacheKey = sha("v${ItemModelRenderer.VERSION}|" + prints.joinToString("|"))
         cleanOldCaches()
-        log.info("リソースパック {} 個から、絵文字を {} 個使えます", found.size, map.size)
+        if (found.isNotEmpty()) log.info("配っている zip {} 個から、リソースパックの絵文字を {} 個使えます", found.size, map.size)
     }
 
     /** 全部の絵を用意する（保存した絵があるものは描かない。描けないものを見つけておく） */
