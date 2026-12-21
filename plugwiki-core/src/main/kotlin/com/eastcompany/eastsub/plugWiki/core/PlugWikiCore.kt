@@ -27,14 +27,15 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
     /** ページの中身と編集記録を一緒に書き換えるための鍵 */
     private val writeLock = Any()
 
-    /**
-     * このサーバーのプラグインが書いたページ。中継サーバーから同じページが届いても、こちらを優先する。
-     * 覚えるのは起動している間だけ（プラグインを外して再起動すれば、また中継から書ける）。/plugwiki reload では消さない
-     */
-    private val localPluginPages: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** プラグインが書いたページとファイルを、どのサーバー（優先度）が書いたか */
+    @Volatile
+    private var owners = newOwners(config)
 
-    /** 中継の書き込みを見送ったことをログに出したページ（同じページで何度も出さない） */
-    private val loggedRelaySkips: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** このサーバーのプラグインとして書くときの名乗り */
+    internal val localWriter: Owners.Writer get() = Owners.Writer(config.serverId, config.priority, local = true)
+
+    /** 優先度の低いサーバーの書き込みを見送ったことをログに出したもの（同じもので何度も出さない） */
+    private val loggedSkips: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     @Volatile
     private var renderer = newRenderer(config)
@@ -123,6 +124,7 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
         files = newFileStore(newConfig)
         inbox = newInbox(newConfig)
         downloads = newDownloads(newConfig)
+        owners = newOwners(newConfig)
         start()
     }
 
@@ -142,7 +144,7 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
 
     /** プラグインがデータから作るページ（送るたびに丸ごと置き換わる） */
     override fun putPage(path: String, markdown: String) {
-        write(path, markdown, Source.LIVE, null)
+        write(path, markdown, Source.LIVE, null, writer = localWriter)
     }
 
     /** 一覧ページを自動で作るページ（`commands`）の中身が変わったら、作り直す */
@@ -165,23 +167,29 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
 
     /** プラグインに同梱した説明ページ（人の編集があればそちらを優先） */
     override fun publishPage(path: String, markdown: String) {
-        write(path, markdown, Source.RESOURCE, null)
+        write(path, markdown, Source.RESOURCE, null, writer = localWriter)
     }
 
-    override fun deletePage(path: String): Boolean = deletePage(path, relay = false)
+    override fun deletePage(path: String): Boolean = deletePage(path, localWriter)
 
-    /** @param relay 中継サーバーのプラグインからの削除（このサーバーのプラグインが書いたページは消さない） */
-    internal fun deletePage(path: String, relay: Boolean): Boolean = PagePaths.normalize(path)?.let { p ->
-        if (relay && p in localPluginPages) return@let skipRelay(p)
-        if (!relay) localPluginPages.remove(p)
+    /**
+     * @param writer 消したプラグインのサーバー。優先度の高いサーバーが書いたページは消さない。
+     *   null は人（Web や管理のコマンド）で、いつでも消せる
+     */
+    internal fun deletePage(path: String, writer: Owners.Writer?): Boolean = PagePaths.normalize(path)?.let { p ->
+        val owner = writer?.let { owners.blocker(Owners.page(p), it) }
+        if (owner != null) return skipLower(p, owner, writer)
         synchronized(writeLock) { store.delete(p).also { if (it) { metas.remove(p); revisions.removeAll(p) } } }
-            .also { if (it) afterChange(p) }
+            .also { owners.release(Owners.page(p)); if (it) afterChange(p) }
     } ?: false
 
-    /** 中継から届いた書き込みを、このサーバーのプラグインを優先して見送る */
-    private fun skipRelay(path: String): Boolean {
-        if (loggedRelaySkips.add(path)) {
-            log.info("「{}」はこのサーバーのプラグインが書いているので、中継サーバーから届いた内容は反映しません", path)
+    /** 優先度の低いサーバーからの書き込みを見送る */
+    private fun skipLower(what: String, owner: Owners.Writer, writer: Owners.Writer): Boolean {
+        if (loggedSkips.add("$what|${writer.server}")) {
+            log.info(
+                "「{}」は優先度の高いサーバー {}（{}）のプラグインが書いているので、{}（{}）から届いた内容は反映しません",
+                what, owner.server, owner.priority, writer.server, writer.priority,
+            )
         }
         return false
     }
@@ -193,9 +201,26 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
 
     override fun pageUrl(path: String): String = config.baseUrl + PagePaths.urlPath(PagePaths.require(path))
 
-    override fun putFile(path: String, data: ByteArray) = files.write(path, data)
+    override fun putFile(path: String, data: ByteArray) {
+        putFile(path, data, localWriter)
+    }
 
-    override fun deleteFile(path: String): Boolean = files.delete(path)
+    override fun deleteFile(path: String): Boolean = deleteFile(path, localWriter)
+
+    /** @return 書いたか（優先度の高いサーバーが書いたファイルなら書かない）。[writer] が null なら人で、いつでも書ける */
+    internal fun putFile(path: String, data: ByteArray, writer: Owners.Writer?): Boolean {
+        val key = Owners.file(files.normalize(path) ?: path)
+        if (writer != null) owners.blocker(key, writer)?.let { return skipLower(path, it, writer) }
+        files.write(path, data)
+        if (writer != null) owners.claim(key, writer)
+        return true
+    }
+
+    internal fun deleteFile(path: String, writer: Owners.Writer?): Boolean {
+        val key = Owners.file(files.normalize(path) ?: path)
+        if (writer != null) owners.blocker(key, writer)?.let { return skipLower(path, it, writer) }
+        return files.delete(path).also { owners.release(key) }
+    }
 
     override fun listFiles(): List<String> = files.list().map { it.path }
 
@@ -445,7 +470,7 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
     // ---- 編集記録 ----
 
     /** 書き込んだか、人の編集を優先して書き込まなかったか */
-    enum class WriteResult { WRITTEN, UNCHANGED, KEPT_HUMAN_EDIT, KEPT_LOCAL_PLUGIN }
+    enum class WriteResult { WRITTEN, UNCHANGED, KEPT_HUMAN_EDIT, KEPT_OTHER_SERVER }
 
     /**
      * ページを書き込み、誰が書いたかを記録する。
@@ -454,22 +479,24 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
      *   人の編集と同じ中身が届いたら「取り込まれた」とみなし、また普通に更新する
      * - HUMAN: 書き込み、プラグインの説明ページなら人の編集として記録する
      *
-     * @param relay 中継サーバーのプラグインから届いた書き込み。このサーバーのプラグインが書いたページなら書き込まない
+     * @param writer 書いたプラグインのサーバー（null は Wiki 自身や人）。優先度の高いサーバーが書いたページなら書き込まない
      */
     internal fun write(
-        path: String, text: String, source: Source, by: String?, now: Instant = Instant.now(), relay: Boolean = false,
+        path: String, text: String, source: Source, by: String?, now: Instant = Instant.now(),
         /** 人の書き込みの、編集記録に残す説明（null なら「作成」「編集」） */
         note: String? = null,
+        writer: Owners.Writer? = null,
     ): WriteResult {
         val p = PagePaths.require(path)
-        if (source != Source.HUMAN) {
-            if (relay && p in localPluginPages) {
-                skipRelay(p)
-                return WriteResult.KEPT_LOCAL_PLUGIN
+        val w = writer?.takeIf { source != Source.HUMAN }
+        if (w != null) {
+            owners.blocker(Owners.page(p), w)?.let {
+                skipLower(p, it, w)
+                return WriteResult.KEPT_OTHER_SERVER
             }
-            if (!relay) localPluginPages += p
         }
         return writeNow(p, text, source, by, now, note).also {
+            if (w != null) owners.claim(Owners.page(p), w)
             if (it == WriteResult.WRITTEN) {
                 // 編集記録から外れた（古くなった）版のファイルを消す
                 revisions.prune(p, metas.get(p)?.history?.mapNotNull { e -> e.rev }?.toSet().orEmpty())
@@ -682,7 +709,7 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
         var done = 0
         for ((p, text, pluginVersion) in plans) {
             if (text == null) {
-                if (deletePage(p, relay = false)) done++
+                if (deletePage(p, writer = null)) done++
             } else {
                 write(p, text, Source.HUMAN, by, now, note = "$name さんの編集をまとめて戻した")
                 // プラグインの説明ページがプラグインの版に戻ったなら、「人の編集あり」の印は外す
@@ -893,6 +920,8 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
         if (path == PagePaths.INDEX) "トップページ" else path.substringAfterLast('/')
 
     private fun newFileStore(c: WikiConfig) = FileStore(c.resolvedFilesDir, c.maxFileMb.toLong() * 1024 * 1024)
+
+    private fun newOwners(c: WikiConfig) = Owners(c.pagesDir.toAbsolutePath().normalize().resolveSibling("owners.json"))
 
     private fun newDownloads(c: WikiConfig) = DownloadStore(c.resolvedDownloadsDir, c.maxDownloadMb.toLong() * 1024 * 1024)
 

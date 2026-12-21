@@ -32,7 +32,7 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
 
     private fun create(c: WikiConfig): PlugWikiApi = when (c.mode) {
         WikiConfig.Mode.SERVER -> PlugWikiCore(c, log)
-        WikiConfig.Mode.RELAY -> RelayWiki(c.relayUrl, c.apiKey, log, c.relayRetrySeconds, c.publicUrl, c.serverId)
+        WikiConfig.Mode.RELAY -> RelayWiki(c.relayUrl, c.apiKey, log, c.relayRetrySeconds, c.publicUrl, c.serverId, c.priority)
     }.also { api ->
         downloadListeners?.forEach(api::addDownloadListener)
         apps?.forEach { (name, app) -> runCatching { api.registerApp(name, app) } }

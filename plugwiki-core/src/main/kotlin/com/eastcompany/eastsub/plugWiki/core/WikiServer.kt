@@ -547,19 +547,19 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
                 val max = wiki.config.maxFileMb.toLong() * 1024 * 1024
                 if ((call.request.contentLength() ?: 0) > max) return@put call.respond(HttpStatusCode.PayloadTooLarge)
                 val created = wiki.fileStore().read(path) == null
-                try {
-                    wiki.putFile(path, call.receive<ByteArray>())
+                val written = try {
+                    wiki.putFile(path, call.receive<ByteArray>(), call.pluginWriter())
                 } catch (e: IllegalArgumentException) {
                     return@put call.respond(HttpStatusCode.BadRequest, e.message ?: "不正なファイルです")
                 }
                 call.response.headers.append(HttpHeaders.Location, wiki.fileUrl(path))
-                call.respond(if (created) HttpStatusCode.Created else HttpStatusCode.NoContent)
+                call.respond(if (!written) HttpStatusCode.Accepted else if (created) HttpStatusCode.Created else HttpStatusCode.NoContent)
             }
 
             delete("{path...}") {
                 if (!call.authorized(wiki)) return@delete call.respond(HttpStatusCode.Unauthorized)
                 val path = call.filePathOrNull(wiki) ?: return@delete call.respond(HttpStatusCode.BadRequest)
-                call.respond(if (wiki.deleteFile(path)) HttpStatusCode.NoContent else HttpStatusCode.NotFound)
+                call.respond(if (wiki.deleteFile(path, call.pluginWriter())) HttpStatusCode.NoContent else HttpStatusCode.NotFound)
             }
         }
 
@@ -636,13 +636,14 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
                 }
                 val result = wiki.write(
                     path, bytes.toString(call.request.contentCharset() ?: Charsets.UTF_8), source,
-                    if (source == Source.HUMAN) "API" else null, relay = source != Source.HUMAN,
+                    if (source == Source.HUMAN) "API" else null,
+                    writer = if (source == Source.HUMAN) null else call.pluginWriter() ?: Owners.Writer("?", 0, local = false),
                 )
                 call.response.headers.append(HttpHeaders.Location, wiki.pageUrl(path))
                 call.respond(
                     when {
                         result == PlugWikiCore.WriteResult.KEPT_HUMAN_EDIT -> HttpStatusCode.Accepted
-                        result == PlugWikiCore.WriteResult.KEPT_LOCAL_PLUGIN -> HttpStatusCode.Accepted
+                        result == PlugWikiCore.WriteResult.KEPT_OTHER_SERVER -> HttpStatusCode.Accepted
                         created -> HttpStatusCode.Created
                         else -> HttpStatusCode.NoContent
                     },
@@ -652,9 +653,9 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
             delete("{path...}") {
                 if (!call.authorized(wiki)) return@delete call.respond(HttpStatusCode.Unauthorized)
                 val path = call.pagePathOrNull() ?: return@delete call.respond(HttpStatusCode.BadRequest, "不正なページ名です")
-                // 中継サーバーのプラグインからの削除には印が付いている
-                val relay = call.request.header(RelayWiki.SOURCE_HEADER) != null
-                call.respond(if (wiki.deletePage(path, relay)) HttpStatusCode.NoContent else HttpStatusCode.NotFound)
+                // 中継サーバーのプラグインからの削除には印が付いている（古い版は送ったサーバーを名乗らない）
+                val writer = if (call.request.header(RelayWiki.SOURCE_HEADER) != null) call.pluginWriter() ?: Owners.Writer("?", 0, local = false) else null
+                call.respond(if (wiki.deletePage(path, writer)) HttpStatusCode.NoContent else HttpStatusCode.NotFound)
             }
         }
     }
@@ -662,6 +663,12 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
 
 private fun ApplicationCall.filePathOrNull(wiki: PlugWikiCore): String? =
     wiki.fileStore().normalize(parameters.getAll("path").orEmpty().joinToString("/"))
+
+/** 中継のサーバーのプラグインからの書き込みなら、送ったサーバーと優先度（名乗っていなければ null） */
+private fun ApplicationCall.pluginWriter(): Owners.Writer? {
+    val server = request.header(RelayWiki.SERVER_HEADER)?.trim()?.takeIf { WikiConfig.validServerId(it) } ?: return null
+    return Owners.Writer(server, request.header(RelayWiki.PRIORITY_HEADER)?.trim()?.toIntOrNull() ?: 0, local = false)
+}
 
 private fun ApplicationCall.pagePathOrNull(): String? =
     PagePaths.normalize(parameters.getAll("path").orEmpty().joinToString("/"))

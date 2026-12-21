@@ -52,10 +52,20 @@ internal class DownloadStore(val dir: Path, private val maxBytes: Long) {
             val sha1 = md.digest().toHex()
             // 同じ中身なら置き換えない（更新日時が変わると、リソースパックの絵文字を描き直すことになるため）
             get(name)?.let { if (it.sha1 == sha1 && it.size == total) return it }
-            try {
-                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+            // Windows では、読んでいる途中のファイル（リソースパックの絵文字を作るために開いている zip など）は置き換えられないので、少し待ってやり直す
+            var tries = 0
+            while (true) {
+                try {
+                    try {
+                        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                    } catch (_: AtomicMoveNotSupportedException) {
+                        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+                    }
+                    break
+                } catch (e: java.nio.file.FileSystemException) {
+                    if (e is java.nio.file.NoSuchFileException || ++tries >= 50) throw e
+                    Thread.sleep(100)
+                }
             }
             val entry = Entry(name, sha1, total, Files.getLastModifiedTime(target).toInstant())
             cache[name] = stamp(target) to entry
@@ -110,7 +120,19 @@ internal class DownloadStore(val dir: Path, private val maxBytes: Long) {
     fun delete(name: String): Boolean {
         val f = file(name) ?: return false
         cache.remove(name)
-        val deleted = Files.deleteIfExists(f)
+        // 読んでいる途中で消せないとき（Windows）は、少し待ってやり直す
+        var tries = 0
+        val deleted = run {
+            while (true) {
+                try {
+                    return@run Files.deleteIfExists(f)
+                } catch (e: java.nio.file.FileSystemException) {
+                    if (++tries >= 50) throw e
+                    Thread.sleep(100)
+                }
+            }
+            @Suppress("UNREACHABLE_CODE") false
+        }
         // プラグインのフォルダー、サーバーのフォルダーが空になったら消す
         removeIfEmpty(f.parent)
         removeIfEmpty(f.parent.parent)

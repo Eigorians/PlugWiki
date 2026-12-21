@@ -35,6 +35,8 @@ class RelayWiki(
     publicUrl: String = "",
     /** このサーバーの ID（配る zip の置き場に付ける） */
     val serverId: String = "relay",
+    /** このサーバーの優先度（同じページを複数のサーバーが書いたら、大きい方を残す） */
+    val priority: Int = 0,
     /** 落とされた知らせを問い合わせる間隔 */
     private val eventsPollMillis: Long = 3000,
 ) : PlugWikiApi {
@@ -452,6 +454,8 @@ class RelayWiki(
         .timeout(Duration.ofSeconds(30))
         .header("Authorization", "Bearer $apiKey")
         .header("User-Agent", USER_AGENT)
+        .header(SERVER_HEADER, serverId)
+        .header(PRIORITY_HEADER, priority.toString())
 
     private fun get(path: String) = HttpRequest.newBuilder(URI.create(baseUrl + path))
         .timeout(Duration.ofSeconds(10))
@@ -466,6 +470,10 @@ class RelayWiki(
 
         /** 中継のプロセスの印を送るヘッダー */
         const val INSTANCE_HEADER = "X-PlugWiki-Instance"
+
+        /** 送ったサーバーの ID と優先度（同じページを複数のサーバーが書いたときに比べる） */
+        const val SERVER_HEADER = "X-PlugWiki-Server"
+        const val PRIORITY_HEADER = "X-PlugWiki-Priority"
 
         /**
          * 中継から送るページが、説明ページ（resource）か自動更新（live）か（削除は plugin）。

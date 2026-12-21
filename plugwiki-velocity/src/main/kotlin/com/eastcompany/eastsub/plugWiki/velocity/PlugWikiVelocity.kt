@@ -168,6 +168,7 @@ class PlugWikiVelocity @Inject constructor(
         return WikiConfig(
             mode = mode,
             serverId = serverId,
+            priority = int("priority", 0),
             hostId = hostId.ifEmpty { "main" },
             githubRepo = str("github-repo"),
             githubToken = str("github-token"),

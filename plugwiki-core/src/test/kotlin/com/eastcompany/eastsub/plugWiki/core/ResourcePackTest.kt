@@ -318,9 +318,9 @@ class ResourcePackTest {
 
             // 配るのをやめると、その zip の絵文字も消える
             assertTrue(wiki.deleteDownload("B/event.zip"))
-            repeat(250) { if (wiki.packEmoji()?.has("other.gem.blue") == true) Thread.sleep(20) }
+            repeat(250) { if (wiki.packEmoji()?.packNames() != listOf("A/main.zip") || wiki.packEmoji()?.has("test.ruby") != true) Thread.sleep(20) }
             assertFalse(wiki.packEmoji()!!.has("other.gem.blue"))
-            assertTrue(wiki.packEmoji()!!.has("test.ruby"))
+            assertTrue(wiki.packEmoji()!!.has("test.ruby"), "names=${wiki.packEmoji()!!.names()} failed=${wiki.packEmoji()!!.failedNames()} ready=${wiki.packEmoji()!!.isReady} packs=${wiki.packEmoji()!!.packNames()}")
         } finally {
             wiki.stop()
         }

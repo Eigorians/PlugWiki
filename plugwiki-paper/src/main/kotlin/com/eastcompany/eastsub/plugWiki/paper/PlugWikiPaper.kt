@@ -130,6 +130,7 @@ class PlugWikiPaper : JavaPlugin() {
         return WikiConfig(
             mode = mode,
             serverId = serverId,
+            priority = c.getInt("priority", 0),
             hostId = hostId.ifEmpty { "main" },
             githubRepo = c.getString("github-repo").orEmpty().trim(),
             githubToken = c.getString("github-token").orEmpty().trim(),
