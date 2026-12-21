@@ -15,7 +15,7 @@ import kotlin.test.assertTrue
 
 class CommandListTest {
     private fun wiki() = PlugWikiCore(
-        WikiConfig(pagesDir = Files.createTempDirectory("plugwiki-cmd"), apiKey = "k", mcEmoji = false, resourcePackDirs = emptyList()),
+        WikiConfig(pagesDir = Files.createTempDirectory("plugwiki-cmd"), apiKey = "k", mcEmoji = false),
         NOPLogger.NOP_LOGGER,
     )
 

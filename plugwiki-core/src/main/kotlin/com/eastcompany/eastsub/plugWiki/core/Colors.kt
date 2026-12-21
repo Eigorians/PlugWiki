@@ -13,17 +13,25 @@ import java.util.IdentityHashMap
  * - `&color(red){文字}` 文字の色、`&color(red,#fff3c4){文字}` 背景色も。`&color(,yellow){文字}` は背景色だけ
  * - 表のマスの先頭に `BGCOLOR(#ffe0e0):` でマスの背景色、`COLOR(red):` でマスの文字の色（両方書ける）
  *
+ * - `&size(20){文字}` 文字の大きさ（px。8〜64。それ以外の数は大きさを変えない）
+ *
  * 色は英語の色の名前（red など）か `#` と 16 進数（#f00・#ff0000）だけ。それ以外は色にしない。
  */
 object Colors {
-    private val START = Regex("""&color\(([^(){}]*)\)\{""")
+    private val START = Regex("""&(color|size)\(([^(){}]*)\)\{""")
     private val CELL = Regex("""^\s*(BGCOLOR|COLOR)\(([^()]*)\):""", RegexOption.IGNORE_CASE)
     private val VALID = Regex("""#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?|[a-zA-Z]{1,20}""")
 
     fun valid(c: String): String? = c.trim().takeIf { VALID.matches(it) }
 
-    data class Style(val color: String?, val background: String?) {
-        val css: String get() = listOfNotNull(color?.let { "color:$it" }, background?.let { "background-color:$it" }).joinToString(";")
+    fun validSize(s: String): Int? = s.trim().toIntOrNull()?.takeIf { it in 8..64 }
+
+    data class Style(val color: String?, val background: String?, val size: Int? = null) {
+        val css: String get() = listOfNotNull(
+            color?.let { "color:$it" },
+            background?.let { "background-color:$it" },
+            size?.let { "font-size:${it}px" },
+        ).joinToString(";")
     }
 
     /** `&color(..){..}` を [ColorSpan] にし、表のマスの色を返す（マス → 色） */
@@ -78,8 +86,10 @@ object Colors {
             }
             if (!closed) return text.next
         }
-        val args = m.groupValues[1].split(',')
-        val span = ColorSpan(Style(args.getOrNull(0)?.let(::valid), args.getOrNull(1)?.let(::valid)))
+        val args = m.groupValues[2].split(',')
+        val style = if (m.groupValues[1] == "size") Style(null, null, validSize(args[0]))
+        else Style(args.getOrNull(0)?.let(::valid), args.getOrNull(1)?.let(::valid))
+        val span = ColorSpan(style)
         val before = lit.substring(0, m.range.first)
         text.insertAfter(span)
         if (before.isEmpty()) text.unlink() else text.literal = before

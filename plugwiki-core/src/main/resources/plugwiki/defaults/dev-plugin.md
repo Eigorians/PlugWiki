@@ -88,6 +88,10 @@ wiki.close();
 | `putPart(名前, 概要, 本文)` / `deletePart(名前)` | 部品（`root/_parts/名前`）を作る・置き換える・消す。値段の表など、ゲーム内のデータから作る部分に使う。概要（必須）は編集画面で部品を選ぶときに出る一言 |
 | `putFile(名前, バイト列)` | 画像を送る（png / jpg / gif / webp） |
 | `pageUrl(名前)` | ページの URL（PlugWiki が無ければ null） |
+| `putDownload(ファイル名, zip のパス)` | zip（リソースパックなど）を PlugWiki に配ってもらう（PlugWiki 1.2.3 から）。ファイル名は `pack.zip` のように名前だけで、頭にプラグイン名が付く。裏で送り、`CompletableFuture<Download>` を返す（`sha1` が入る。PlugWiki が無ければ null）。古い PlugWiki や送れないときは失敗するので、自分で配る形に戻す |
+| `downloadUrl(ファイル名, プレイヤーの UUID)` | プレイヤーに渡す一時的な URL（3 回・30 分まで。`downloadUrl(ファイル名, 回数, 期限, UUID)` でも。UUID を付けないと知らせが来ない）。PlugWiki は既定でこの URL でしか配らないので、`Download` の `url` ではなく、送るたびにこれを作って `setResourcePack` に渡す。チャットにリンクを出すときも同じ。通信しないのでメインスレッドでよい。PlugWiki が無い・古ければ null |
+| `onDownloaded(e -> ...)` | プレイヤー用の URL で zip が落とされたら呼ばれる（`player`、`file`、落とした版の `sha1`、最後まで送れたか `completed`）。ブラウザーで落とした人もわかるので、パックを入れ替えたときに古い版の人へ知らせるのに使う。PlugWiki のスレッドから呼ばれる |
+| `getDownload(ファイル名)` / `deleteDownload(ファイル名)` / `isDownloadAvailable()` | 配っている zip の情報（メインスレッドでは呼ばない）・配布をやめる・PlugWiki が配布に対応しているか |
 | `getPage(名前)` | 今の本文（中継モードではネットワーク越しなので、メインスレッドでは呼ばない） |
 | `isAvailable()` | 同じサーバーに PlugWiki があるか |
 | `close()` | onDisable で呼ぶ |

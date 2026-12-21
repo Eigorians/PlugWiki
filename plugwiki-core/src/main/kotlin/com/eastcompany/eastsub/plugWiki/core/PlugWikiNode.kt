@@ -24,9 +24,18 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
 
     val relay: RelayWiki? get() = current as? RelayWiki
 
+    /** 落とされた知らせを受け取るプラグイン（設定を読み直して中身が替わっても、付け直す） */
+    private val downloadListeners = java.util.concurrent.CopyOnWriteArrayList<java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>>()
+
+    /** 登録された画面（設定を読み直して中身が替わっても、登録し直す） */
+    private val apps = java.util.concurrent.ConcurrentHashMap<String, com.eastcompany.eastsub.plugWiki.api.WikiApp>()
+
     private fun create(c: WikiConfig): PlugWikiApi = when (c.mode) {
         WikiConfig.Mode.SERVER -> PlugWikiCore(c, log)
-        WikiConfig.Mode.RELAY -> RelayWiki(c.relayUrl, c.apiKey, log, c.relayRetrySeconds, c.publicUrl)
+        WikiConfig.Mode.RELAY -> RelayWiki(c.relayUrl, c.apiKey, log, c.relayRetrySeconds, c.publicUrl, c.serverId, c.priority)
+    }.also { api ->
+        downloadListeners?.forEach(api::addDownloadListener)
+        apps?.forEach { (name, app) -> runCatching { api.registerApp(name, app) } }
     }
 
     @Synchronized
@@ -68,11 +77,12 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     fun statusLine(): String = when (val w = current) {
         is PlugWikiCore -> {
             val state = if (w.isRunning) "起動中" else "停止中"
-            "メインモード / $state / ${config.host}:${config.port} / ${w.listPages().size} ページ"
+            "メインモード / $state / ${config.host}:${config.port} / ${w.listPages().size} ページ" +
+                w.apps.names().takeIf { it.isNotEmpty() }?.let { " / 画面 " + it.sorted().joinToString(", ") }.orEmpty()
         }
         is RelayWiki -> {
             val error = w.lastError?.let { " / 最後のエラー: $it" }.orEmpty()
-            "中継モード / 送り先 ${w.baseUrl} / 送信待ち ${w.pendingCount} 件$error"
+            "中継モード / 送り先 ${w.baseUrl} / 送信待ち ${w.pendingCount} 件$error" + w.appStatus()?.let { " / $it" }.orEmpty()
         }
         else -> "不明"
     }
@@ -93,9 +103,9 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     fun revertLines(r: PlugWikiCore.RevertResult): List<String> = RevertJson.lines(r)
 
     /** `/plugwiki edit`：Web で編集する許可のリンクを作る（中継モードは通信するので、メインスレッドで呼ばない） */
-    fun issueEditLink(by: String): PlugWikiCore.ImageResult = when (val w = current) {
-        is PlugWikiCore -> w.issueEditLink(by)
-        is RelayWiki -> w.issueEditLink(by)
+    fun issueEditLink(by: String, admin: Boolean = false, uuid: java.util.UUID? = null): PlugWikiCore.ImageResult = when (val w = current) {
+        is PlugWikiCore -> w.issueEditLink(by, admin, uuid)
+        is RelayWiki -> w.issueEditLink(by, admin, uuid)
         else -> PlugWikiCore.ImageResult(false, "編集の許可を出せません")
     }
 
@@ -106,11 +116,70 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         else -> PlugWikiCore.ImageResult(false, "許可をやめられません")
     }
 
-    /** `/plugwiki image <名前> <URL>`：画像を一時置き場に入れる（通信するので、メインスレッドで呼ばない） */
-    fun addImage(name: String, url: String, by: String): PlugWikiCore.ImageResult = when (val w = current) {
-        is PlugWikiCore -> w.addImage(name, url, by)
-        is RelayWiki -> w.addImage(name, url, by)
-        else -> PlugWikiCore.ImageResult(false, "画像を入れられません")
+    /** `/plugwiki downloads` の 1 行（[url] があればクリックで開ける） */
+    data class ReportLine(val text: String, val url: String? = null, val ok: Boolean = true)
+
+    /**
+     * `/plugwiki remote <操作>`：メインの Wiki が独立サーバーなら、その状態を見たり、読み直し・起動し直し・更新をしたりする。
+     * 中継モードは通信するので、メインスレッドで呼ばない
+     */
+    fun remoteReport(action: String): List<ReportLine> {
+        if (action !in RemoteAdmin.ACTIONS) {
+            return listOf(ReportLine("使い方: remote <${RemoteAdmin.ACTIONS.joinToString("|")}>", ok = false))
+        }
+        // このサーバー自身がメインの Wiki なら、独立サーバーにはつながっていない
+        val r = relay ?: return listOf(
+            ReportLine("このサーバーがメインの Wiki です（独立サーバーにはつながっていません）。設定の読み直しは reload を使ってください", ok = false),
+        )
+        val (ok, lines) = r.remoteAdmin(action)
+        return lines.map { ReportLine(it, ok = ok) }
+    }
+
+    /**
+     * `/plugwiki downloads [sync]`：配っている zip と、どこから配っているか（中継モードは通信するので、メインスレッドで呼ばない）。
+     * [sync] なら、先に GitHub が最新か確かめて、古いものを上げ直す
+     */
+    fun downloadReport(sync: Boolean = false): List<ReportLine> {
+        val from = if (relay != null) "メインの Wiki（${relay!!.baseUrl}）" else "このサーバー"
+        val synced = if (!sync) emptyList() else (core?.githubSync() ?: relay?.githubSync().orEmpty()).map { ReportLine(it) }
+        val list = try {
+            current.listDownloads()
+        } catch (e: Exception) {
+            return synced + ReportLine("配っている zip を調べられません: $e", ok = false)
+        }
+        // GitHub の状態（使っていなければ null）。名前（サーバー ID/プラグイン名/ファイル名）→ どこから配っているか
+        val github: Pair<String, Map<String, String>>? = core?.let { c ->
+            c.githubSummary()?.let { s -> s to list.associate { d -> (d.server + "/" + d.name) to (c.githubState(d.server + "/" + d.name, d.sha1)?.label ?: "") } }
+        } ?: relay?.githubInfo()
+        val me = config.serverId
+        if (list.isEmpty()) return synced + ReportLine("配っている zip はありません（$from。このサーバーの ID は $me）")
+        val time = java.time.format.DateTimeFormatter.ofPattern("MM/dd HH:mm").withZone(java.time.ZoneId.systemDefault())
+        val duplicates = core?.duplicateServerIds().orEmpty()
+        return buildList {
+            addAll(synced)
+            add(ReportLine("配っている zip: ${list.size} 個（置き場は $from）"))
+            if (github == null) add(ReportLine("GitHub には上げていません。どれも置き場から配っています"))
+            else add(ReportLine(github.first, ok = !github.first.contains("⚠")))
+            for ((server, ofServer) in list.groupBy { it.server }.toSortedMap(compareBy({ it != me }, { it }))) {
+                add(ReportLine("サーバー $server" + if (server == me) "（このサーバー）" else ""))
+                if (server in duplicates) {
+                    add(ReportLine("  ⚠ この ID のサーバーが 2 つあります。zip が上書きし合うので、片方の server-id を変えてください", ok = false))
+                }
+                for ((plugin, files) in ofServer.groupBy { it.name.substringBefore('/') }) {
+                    add(ReportLine("  [$plugin]"))
+                    for (d in files) {
+                        val src = github?.second?.get(d.server + "/" + d.name)?.takeIf { it.isNotEmpty() }?.let { "  [$it から]" }.orEmpty()
+                        add(ReportLine("    ${d.name.substringAfter('/')}  ${sizeLabel(d.size)}  SHA-1 ${d.sha1.take(12)}  ${time.format(d.updatedAt)} 更新$src", adminUrl(d)))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun sizeLabel(bytes: Long): String = when {
+        bytes >= 1024 * 1024 -> "%.1fMB".format(bytes / 1024.0 / 1024.0)
+        bytes >= 1024 -> "%.1fKB".format(bytes / 1024.0)
+        else -> "${bytes}B"
     }
 
     override fun deletePage(path: String): Boolean = current.deletePage(path)
@@ -120,6 +189,43 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     override fun deleteFile(path: String): Boolean = current.deleteFile(path)
     override fun listFiles(): List<String> = current.listFiles()
     override fun fileUrl(path: String): String = current.fileUrl(path)
+    override fun putDownload(name: String, file: java.nio.file.Path) = current.putDownload(name, file)
+    override fun getDownload(name: String) = current.getDownload(name)
+    override fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration): String? = current.downloadUrl(name, maxUses, validFor)
+    override fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration, player: java.util.UUID?): String? =
+        current.downloadUrl(name, maxUses, validFor, player)
+
+    override fun addDownloadListener(listener: java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>) {
+        downloadListeners.addIfAbsent(listener)
+        current.addDownloadListener(listener)
+    }
+
+    override fun removeDownloadListener(listener: java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>) {
+        downloadListeners.remove(listener)
+        current.removeDownloadListener(listener)
+    }
+
+    /** 管理者がクリックして落とす URL（ほかのサーバーの zip も） */
+    private fun adminUrl(d: com.eastcompany.eastsub.plugWiki.api.DownloadInfo): String {
+        val full = d.server + "/" + d.name
+        return core?.signedDownloadUrl(full, DownloadToken.DEFAULT_USES, DownloadToken.DEFAULT_VALID)
+            ?: relay?.signedDownloadUrl(full, DownloadToken.DEFAULT_USES, DownloadToken.DEFAULT_VALID)
+            ?: d.url
+    }
+    override fun deleteDownload(name: String): Boolean = current.deleteDownload(name)
+    override fun listDownloads() = current.listDownloads()
+
+    override fun registerApp(name: String, app: com.eastcompany.eastsub.plugWiki.api.WikiApp) {
+        current.registerApp(name, app)
+        apps[name] = app
+    }
+
+    override fun unregisterApp(name: String) {
+        apps.remove(name)
+        current.unregisterApp(name)
+    }
+
+    override fun appUrl(name: String): String = current.appUrl(name)
 
     companion object {
         /**

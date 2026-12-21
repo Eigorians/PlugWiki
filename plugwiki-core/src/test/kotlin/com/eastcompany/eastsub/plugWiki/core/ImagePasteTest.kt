@@ -41,7 +41,7 @@ class ImagePasteTest {
     fun tokenIsSingleUseAndExpires() {
         val a = EditAccess(sessionTtl = Duration.ofDays(7), tokenTtl = Duration.ofMinutes(10))
         val now = Instant.parse("2026-01-01T00:00:00Z")
-        val t = a.issue("Steve", now)
+        val t = a.issue("Steve", now = now)
         assertTrue(t.length >= 40)
         val (sid, s) = assertNotNull(a.redeem(t, now))
         assertEquals("Steve", s.player)
@@ -50,11 +50,11 @@ class ImagePasteTest {
         assertNull(a.session(sid, now.plus(Duration.ofDays(8))))
         assertEquals("7 日", a.sessionLabel)
         // 10 分過ぎたトークンは使えない
-        val old = a.issue("Alex", now)
+        val old = a.issue("Alex", now = now)
         assertNull(a.redeem(old, now.plus(Duration.ofMinutes(11))))
         // もう一度出したら、前のリンクは使えない
-        val first = a.issue("Alex", now)
-        a.issue("Alex", now)
+        val first = a.issue("Alex", now = now)
+        a.issue("Alex", now = now)
         assertNull(a.redeem(first, now))
     }
 
@@ -95,9 +95,13 @@ class ImagePasteTest {
 
         // 許可が無ければ貼れない・保存できない（書いた本文は消えない）
         assertEquals(HttpStatusCode.Forbidden, c.post("/api/paste") { header(HttpHeaders.ContentType, "image/png"); setBody(png()) }.status)
-        val noLogin = c.get("/edit/テスト").bodyAsText()
-        assertContains(noLogin, "data-paste=\"0\"")
+        // 許可が無ければ編集画面も開けない（案内だけ出す）
+        val noLoginRes = c.get("/edit/テスト")
+        assertEquals(HttpStatusCode.Forbidden, noLoginRes.status)
+        val noLogin = noLoginRes.bodyAsText()
+        assertContains(noLogin, "編集するには")
         assertContains(noLogin, "/wiki edit")
+        assertFalse(noLogin.contains("editor-text"), "本文の入力欄は出さない")
         val refused = c.submitForm("/edit/テスト", parameters { append("text", "# テスト\n荒らし"); append("base", "new") }).bodyAsText()
         assertContains(refused, "保存するには")
         assertContains(refused, "荒らし")
@@ -129,11 +133,9 @@ class ImagePasteTest {
         val url = Json.parseToJsonElement(res.bodyAsText()).jsonObject["url"]!!.jsonPrimitive.content
         assertTrue(url.startsWith("/inbox/Steve/"))
 
-        // 保存するまでは、許可のある人にしか見えない。一覧にも出さない
+        // 保存するまでは、許可のある人にしか見えない
         assertEquals(HttpStatusCode.NotFound, c.get(url).status)
         assertEquals(HttpStatusCode.OK, c.get(url) { header(HttpHeaders.Cookie, cookie) }.status)
-        val list = c.get("/api/inbox").bodyAsText()
-        assertFalse(list.contains(url), list.take(400))
 
         // 保存すると、すぐページに反映され、画像はページのファイルになる
         val saved = c.submitForm("/edit/テスト", parameters { append("text", "# テスト\n\n![画像]($url)\n"); append("base", "new") }) {

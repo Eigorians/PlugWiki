@@ -5,6 +5,8 @@ import org.commonmark.ext.gfm.strikethrough.StrikethroughExtension
 import org.commonmark.ext.gfm.tables.TableCell
 import org.commonmark.ext.gfm.tables.TablesExtension
 import org.commonmark.node.AbstractVisitor
+import org.commonmark.node.Block
+import org.commonmark.node.Document
 import org.commonmark.node.BulletList
 import org.commonmark.node.Code
 import org.commonmark.node.HardLineBreak
@@ -51,6 +53,8 @@ class MarkdownRenderer(
 
     // WikiLink はオートリンクより先に処理する（[[名前>https://..]] の URL を先に拾われないように）
     private val parser = Parser.builder()
+        // 編集画面のプレビューで、カーソルのある行のかたまりを探すため（data-line）
+        .includeSourceSpans(org.commonmark.parser.IncludeSourceSpans.BLOCKS)
         .postProcessor(WikiLinkPostProcessor)
         .postProcessor(EmojiPostProcessor(emojiExists))
         .extensions(extensions)
@@ -63,12 +67,14 @@ class MarkdownRenderer(
         .attributeProviderFactory { WikiAttributes() }
         .nodeRendererFactory { RegionRenderer(it) }
         .nodeRendererFactory { PartRenderer(it) }
+        .nodeRendererFactory { AppRenderer(it) }
         .nodeRendererFactory { InventoryDescRenderer(it) }
         .nodeRendererFactory { ColorSpanRenderer(it) }
         .nodeRendererFactory { InventoryRenderer(it, emojiExists) }
         .build()
 
-    data class Rendered(val title: String?, val html: String)
+    /** @property titleLine タイトルにした `# 見出し` が元の本文の何行目か（行の印を付けたときだけ） */
+    data class Rendered(val title: String?, val html: String, val titleLine: Int? = null)
 
     /** 描画中だけ使う情報（見出しの id と目次） */
     private class RenderState {
@@ -79,30 +85,55 @@ class MarkdownRenderer(
 
         /** 本文に書かれた画像の通し番号（編集画面で、プレビューの画像と本文の `![..](..)` を結び付ける） */
         var imageIndex = 0
+
+        /** かたまり → 元の本文の行（編集画面のプレビューだけ。data-line） */
+        val lines = IdentityHashMap<Node, Int>()
     }
 
     private val state = ThreadLocal<RenderState>()
 
-    /** @param takeTitle 先頭の `# 見出し` をタイトルとして取り出し、本文からは除く */
-    fun render(markdown: String, takeTitle: Boolean = true): Rendered {
-        val doc = parser.parse(prepareLines(markdown))
+    /**
+     * @param takeTitle 先頭の `# 見出し` をタイトルとして取り出し、本文からは除く
+     * @param lineOrigin 渡すと、かたまりに元の本文の行の印（data-line）を付ける。[markdown] の各行が、元の本文の何行目か
+     */
+    fun render(markdown: String, takeTitle: Boolean = true, lineOrigin: IntArray? = null): Rendered {
+        val (prepared, preparedOrigin) = prepareLinesWithOrigin(markdown)
+        val doc = parser.parse(prepared)
+        // 整えたあとの行 → 元の本文の行
+        fun originLine(n: Node): Int? {
+            val i = n.sourceSpans.firstOrNull()?.lineIndex ?: return null
+            val mid = preparedOrigin.getOrNull(i) ?: return null
+            return if (lineOrigin == null) mid else lineOrigin.getOrNull(mid)
+        }
         wrapParts(doc)
         wrapRegions(doc)
         InventoryGui.transform(doc)
         val cellStyles = Colors.apply(doc)
         McFormat.apply(doc)
         var title: String? = null
+        var titleLine: Int? = null
         val first = doc.firstChild
         if (takeTitle && first is Heading && first.level == 1) {
             title = plainText(first).trim().ifEmpty { null }
+            if (lineOrigin != null) titleLine = originLine(first)
             first.unlink()
         }
 
         val st = RenderState()
+        if (lineOrigin != null) {
+            doc.accept(object : AbstractVisitor() {
+                override fun visitChildren(parent: Node) {
+                    if ((parent is Block && parent !is Document) || parent is org.commonmark.ext.gfm.tables.TableRow) originLine(parent)?.let { st.lines[parent] = it }
+                    if (parent is InventoryBlock) parent.sourceLine = st.lines[parent]
+                    super.visitChildren(parent)
+                }
+            })
+        }
         st.cellStyles = cellStyles
         val headings = mutableListOf<Heading>()
         val tocMarkers = mutableListOf<Paragraph>()
         val lsMarkers = mutableListOf<Pair<Paragraph, String>>()
+        val appMarkers = mutableListOf<Pair<Paragraph, AppBlock>>()
         val inventories = mutableListOf<InventoryBlock>()
         doc.accept(object : AbstractVisitor() {
             override fun visit(heading: Heading) {
@@ -119,9 +150,11 @@ class MarkdownRenderer(
                 val text = paragraph.firstChild
                 val marker = (text as? Text)?.takeIf { it.next == null }?.literal?.trim()
                 val ls = marker?.let { LS_MARKER.matchEntire(it) }
+                val app = marker?.let { AppBlock.parse(it) }
                 when {
                     marker != null && TOC_MARKER.matches(marker) -> tocMarkers += paragraph
                     ls != null -> lsMarkers += paragraph to ls.groupValues[1].trim()
+                    app != null -> appMarkers += paragraph to app
                     else -> visitChildren(paragraph)
                 }
             }
@@ -138,6 +171,10 @@ class MarkdownRenderer(
             marker.unlink()
         }
 
+        for ((marker, app) in appMarkers) {
+            marker.insertBefore(app)
+            marker.unlink()
+        }
         if (lsMarkers.isNotEmpty()) {
             val paths = pagePaths()
             for ((marker, prefix) in lsMarkers) {
@@ -148,7 +185,7 @@ class MarkdownRenderer(
 
         state.set(st)
         try {
-            return Rendered(title, html.render(doc))
+            return Rendered(title, html.render(doc), titleLine)
         } finally {
             state.remove()
         }
@@ -159,18 +196,25 @@ class MarkdownRenderer(
      * - 行の先頭が `//` の行は、編集画面でだけ見えるコメントなので消す（atwiki と同じ。字下げした行は消さない）
      * - `#region` の行を前後の空行で区切り、独立した段落にする（空行が無いと直前のリストや段落にくっついてしまうため）
      */
-    private fun prepareLines(markdown: String): String {
+    private fun prepareLinesWithOrigin(markdown: String): Pair<String, IntArray> {
         var inFence = false
-        return markdown.lines().mapNotNull { line ->
+        val out = ArrayList<String>()
+        val origin = ArrayList<Int>()
+        markdown.lines().forEachIndexed { i, line ->
             val t = line.trim()
             if (t.startsWith("```") || t.startsWith("~~~")) inFence = !inFence
-            when {
-                inFence -> line
-                isComment(line) -> null
-                REGION_START.matches(t) || REGION_END.matches(t) -> "\n$t\n"
-                else -> line
+            val add = when {
+                inFence -> listOf(line)
+                isComment(line) -> emptyList()
+                REGION_START.matches(t) || REGION_END.matches(t) -> listOf("", t, "")
+                else -> listOf(line)
             }
-        }.joinToString("\n")
+            for (l in add) {
+                out += l
+                origin += i
+            }
+        }
+        return out.joinToString("\n") to origin.toIntArray()
     }
 
     /** [Parts.expand] が差し込んだ部品（`#partbegin` 〜 `#partend` の段落）を [PartBlock] にまとめる */
@@ -185,6 +229,7 @@ class MarkdownRenderer(
             val raw = Parts.decode(begin.groupValues[1])
             val missing = raw.startsWith(Parts.MISSING_PREFIX)
             val part = PartBlock(raw.removePrefix(Parts.MISSING_PREFIX), missing)
+            part.sourceSpans = node.sourceSpans
             node.insertBefore(part)
             var cur = node.next
             node.unlink()
@@ -213,6 +258,7 @@ class MarkdownRenderer(
                 continue
             }
             val region = Region(title.trim().ifEmpty { "..." })
+            region.sourceSpans = node.sourceSpans
             node.insertBefore(region)
             var cur = node.next
             node.unlink()
@@ -350,6 +396,7 @@ class MarkdownRenderer(
     private inner class WikiAttributes : AttributeProvider {
         override fun setAttributes(node: Node, tagName: String, attributes: MutableMap<String, String>) {
             val st = state.get()
+            st?.lines?.get(node)?.let { attributes["data-line"] = it.toString() }
             when (node) {
                 is Heading -> st?.headingIds?.get(node)?.let { attributes["id"] = it }
                 is Image -> if (node.destination.startsWith(EMOJI_PREFIX)) {
@@ -541,7 +588,7 @@ private class PartRenderer(private val context: HtmlNodeRendererContext) : NodeR
     override fun render(node: Node) {
         val part = node as PartBlock
         html.line()
-        html.tag("div", mapOf("class" to if (part.missing) "wiki-part missing" else "wiki-part", "data-part" to part.path))
+        html.tag("div", context.extendAttributes(part, "div", mapOf("class" to if (part.missing) "wiki-part missing" else "wiki-part", "data-part" to part.path)))
         html.tag("div", mapOf("class" to "wiki-part-label", "title" to "この部分はプラグインが自動で更新します。Web では編集できません"))
         html.text("プラグインが自動で更新")
         html.tag("/div")
@@ -551,6 +598,45 @@ private class PartRenderer(private val context: HtmlNodeRendererContext) : NodeR
             context.render(child)
             child = next
         }
+        html.tag("/div")
+        html.line()
+    }
+}
+
+/**
+ * プラグインの画面（`#app(名前)`、`#app(名前/下のパス)`、`#app(名前, 高さ)`）。
+ * /app/<名前>/ を、Wiki から切り離した枠（sandbox の iframe）で埋め込む。
+ */
+class AppBlock(val name: String, val path: String, val height: Int) : CustomBlock() {
+    val src: String get() = AppProtocol.PREFIX + name + "/" + path.split('/').filter { it.isNotEmpty() }
+        .joinToString("/") { java.net.URLEncoder.encode(it, Charsets.UTF_8).replace("+", "%20") }
+
+    companion object {
+        private val MARKER = Regex("""#app\(\s*([A-Za-z0-9_-]{1,32})(/[^,()]*)?\s*(?:,\s*(\d{2,4})\s*)?\)""")
+
+        fun parse(text: String): AppBlock? = MARKER.matchEntire(text)?.let { m ->
+            AppBlock(m.groupValues[1], m.groupValues[2].trim().trim('/'), (m.groupValues[3].toIntOrNull() ?: 480).coerceIn(60, 3000))
+        }
+    }
+}
+
+private class AppRenderer(private val context: HtmlNodeRendererContext) : NodeRenderer {
+    private val html = context.writer
+
+    override fun getNodeTypes(): Set<Class<out Node>> = setOf(AppBlock::class.java)
+
+    override fun render(node: Node) {
+        val app = node as AppBlock
+        html.line()
+        html.tag("div", context.extendAttributes(app, "div", mapOf("class" to "wiki-app", "data-app" to app.name)))
+        html.tag("iframe", mapOf(
+            "src" to app.src,
+            "title" to app.name,
+            "sandbox" to AppProtocol.SANDBOX,
+            "loading" to "lazy",
+            "style" to "height:${app.height}px",
+        ))
+        html.tag("/iframe")
         html.tag("/div")
         html.line()
     }

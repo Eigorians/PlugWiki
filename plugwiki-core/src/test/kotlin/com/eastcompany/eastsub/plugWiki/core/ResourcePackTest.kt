@@ -132,6 +132,14 @@ class ResourcePackTest {
         return Setup(base, main, extra, src)
     }
 
+    /** フォルダの中の zip（名前順。展開したフォルダは入れない） */
+    private fun zips(vararg dirs: Path): () -> List<Path> = {
+        dirs.flatMap { d ->
+            if (!d.isDirectory()) emptyList()
+            else Files.list(d).use { s -> s.filter { it.isRegularFile() && it.toString().endsWith(".zip") }.sorted().toList() }
+        }
+    }
+
     private fun color(p: Path): Int {
         val img = ImageIO.read(p.toFile())
         return img.getRGB(img.width / 2, img.height / 2)
@@ -165,7 +173,7 @@ class ResourcePackTest {
             val badge = BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB).apply { setRGB(15, 0, 0xFFFFFF00.toInt()) }
             put("assets/smartphone/textures/item/badge_1.png", ByteArrayOutputStream().also { ImageIO.write(badge, "png", it) }.toByteArray())
         }
-        val packs = ResourcePackEmoji(listOf(zip), dir.resolve("cache"), NOPLogger.NOP_LOGGER)
+        val packs = ResourcePackEmoji({ listOf(zip) }, dir.resolve("cache"), NOPLogger.NOP_LOGGER)
         packs.scan()
         assertEquals(
             listOf("minecraft.name_tag.app_call", "minecraft.name_tag.app_chat", "minecraft.name_tag.app_phone", "smartphone.phone", "smartphone.phone.red"),
@@ -183,13 +191,12 @@ class ResourcePackTest {
     @Test
     fun indexesOnlyZips() {
         val (base, main, extra) = setup()
-        val packs = ResourcePackEmoji(listOf(main, extra, base.resolve("addon")), base.resolve("cache"), NOPLogger.NOP_LOGGER)
+        val packs = ResourcePackEmoji(zips(main, extra, base.resolve("addon")), base.resolve("cache"), NOPLogger.NOP_LOGGER)
         packs.scan()
         assertEquals(listOf("other.gem.blue", "test.bom", "test.broken", "test.combo", "test.cube", "test.ruby"), packs.names())
         assertEquals(2, packs.packCount)
         assertFalse(packs.has("minecraft.diamond"))
         assertFalse(packs.has("loose.thing"), "展開したフォルダは読まない")
-        assertTrue(base.resolve("addon").isDirectory(), "無いフォルダは作る")
     }
 
     @Test
@@ -197,7 +204,7 @@ class ResourcePackTest {
         val (base, main, extra) = setup()
         val before = snapshot(base.resolve("server-packs")) + snapshot(extra)
         val cache = base.resolve("cache")
-        val packs = ResourcePackEmoji(listOf(main, extra), cache, NOPLogger.NOP_LOGGER)
+        val packs = ResourcePackEmoji(zips(main, extra), cache, NOPLogger.NOP_LOGGER)
         packs.scan()
 
         val ruby = assertNotNull(packs.file("test.ruby"))
@@ -228,7 +235,7 @@ class ResourcePackTest {
         val firstTime = ruby.getLastModifiedTime()
         Thread.sleep(20)
         assertEquals(ruby, packs.file("test.ruby"))
-        val again = ResourcePackEmoji(listOf(main, extra), cache, NOPLogger.NOP_LOGGER).apply { scan() }
+        val again = ResourcePackEmoji(zips(main, extra), cache, NOPLogger.NOP_LOGGER).apply { scan() }
         assertEquals(ruby, again.file("test.ruby"))
         assertEquals(firstTime, ruby.getLastModifiedTime())
 
@@ -241,7 +248,7 @@ class ResourcePackTest {
         val setup = setup()
         val (base, main, extra) = setup
         val cache = base.resolve("cache")
-        val packs = ResourcePackEmoji(listOf(main, extra), cache, NOPLogger.NOP_LOGGER).apply { scan() }
+        val packs = ResourcePackEmoji(zips(main, extra), cache, NOPLogger.NOP_LOGGER).apply { scan() }
         val old = assertNotNull(packs.file("test.ruby"))
 
         // zip を差し替える
@@ -260,12 +267,18 @@ class ResourcePackTest {
     fun wikiShowsPackEmoji() = testApplication {
         val (base, main, extra) = setup()
         val wiki = PlugWikiCore(
-            WikiConfig(pagesDir = base.resolve("wiki/pages"), apiKey = "k", mcEmoji = false, port = 0, resourcePackDirs = listOf(main, extra)),
+            WikiConfig(pagesDir = base.resolve("wiki/pages"), apiKey = "k", mcEmoji = false, port = 0),
             NOPLogger.NOP_LOGGER,
         )
         wiki.start()
         try {
-            repeat(200) { if (!wiki.pageExists(PagePaths.PACK_EMOJI)) Thread.sleep(20) }
+            // 配る zip が無いうちは、リソースパックの絵文字は無い
+            repeat(100) { if (wiki.packEmoji()?.isReady != true) Thread.sleep(20) }
+            assertTrue(wiki.packEmoji()!!.names().isEmpty())
+            // プラグインが zip を配ると、それを読んで絵文字にする（先に並ぶ zip が優先）
+            wiki.putDownload("A/main.zip", main.resolve("main.zip"))
+            wiki.putDownload("B/event.zip", extra.resolve("event.zip"))
+            repeat(250) { if (wiki.getPage(PagePaths.PACK_EMOJI)?.contains("## other") != true) Thread.sleep(20) }
             application { wikiModule(wiki) }
 
             // 読み込みが済むと、全部を並べたページが自動でできる（描けなかったものは別に並べる）
@@ -295,6 +308,19 @@ class ResourcePackTest {
             val list = client.get("/emoji").bodyAsText()
             assertContains(list, "リソースパックのアイテム")
             assertContains(list, "data-name=\"test.cube\"")
+
+            // 同じ中身を送り直しても、置き換えない（描き直さない）
+            val stored = base.resolve("wiki/downloads/main/A/main.zip")
+            val stamp = stored.getLastModifiedTime()
+            Thread.sleep(20)
+            wiki.putDownload("A/main.zip", main.resolve("main.zip"))
+            assertEquals(stamp, stored.getLastModifiedTime())
+
+            // 配るのをやめると、その zip の絵文字も消える
+            assertTrue(wiki.deleteDownload("B/event.zip"))
+            repeat(250) { if (wiki.packEmoji()?.packNames() != listOf("A/main.zip") || wiki.packEmoji()?.has("test.ruby") != true) Thread.sleep(20) }
+            assertFalse(wiki.packEmoji()!!.has("other.gem.blue"))
+            assertTrue(wiki.packEmoji()!!.has("test.ruby"), "names=${wiki.packEmoji()!!.names()} failed=${wiki.packEmoji()!!.failedNames()} ready=${wiki.packEmoji()!!.isReady} packs=${wiki.packEmoji()!!.packNames()}")
         } finally {
             wiki.stop()
         }

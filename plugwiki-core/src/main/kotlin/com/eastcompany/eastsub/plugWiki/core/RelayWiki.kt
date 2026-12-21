@@ -33,7 +33,16 @@ class RelayWiki(
     private val log: Logger,
     private val retrySeconds: Long = 30,
     publicUrl: String = "",
+    /** このサーバーの ID（配る zip の置き場に付ける） */
+    val serverId: String = "relay",
+    /** このサーバーの優先度（同じページを複数のサーバーが書いたら、大きい方を残す） */
+    val priority: Int = 0,
+    /** 落とされた知らせを問い合わせる間隔 */
+    private val eventsPollMillis: Long = 3000,
 ) : PlugWikiApi {
+    /** このプロセスの印（メインが、同じ server-id のサーバーが 2 つあるのを見つけるため） */
+    private val instanceId: String = java.util.UUID.randomUUID().toString()
+
     /** ページを送る先（同じマシンなら http://localhost:8080 など、中から届く住所） */
     val baseUrl: String = baseUrl.trim().trimEnd('/')
 
@@ -69,12 +78,28 @@ class RelayWiki(
         require(baseUrl.startsWith("http://") || baseUrl.startsWith("https://")) { "relay-url が正しくありません: $baseUrl" }
         executor = Executors.newSingleThreadScheduledExecutor { r ->
             Thread(r, "PlugWiki-relay").apply { isDaemon = true }
-        }.also { it.scheduleWithFixedDelay(::flushSafely, retrySeconds, retrySeconds.coerceAtLeast(5), TimeUnit.SECONDS) }
+        }.also {
+            it.scheduleWithFixedDelay(::flushSafely, retrySeconds, retrySeconds.coerceAtLeast(5), TimeUnit.SECONDS)
+            it.scheduleWithFixedDelay({ runCatching { pollDownloadEvents() } }, eventsPollMillis, eventsPollMillis, TimeUnit.MILLISECONDS)
+        }
         log.info("中継モードで起動しました。ページは {} へ送ります", baseUrl)
+    }
+
+    /** このサーバーの画面（/app/）。登録されたら、メインの Wiki へ線をつなぐ */
+    private val apps = AppConnector(this.baseUrl, apiKey, serverId, log)
+
+    override fun registerApp(name: String, app: com.eastcompany.eastsub.plugWiki.api.WikiApp) = apps.register(name, app)
+    override fun unregisterApp(name: String) = apps.unregister(name)
+    override fun appUrl(name: String): String = linkBaseUrl + AppProtocol.PREFIX + name + "/"
+
+    /** /plugwiki status 用：画面の名前と、メインの Wiki につながっているか */
+    fun appStatus(): String? = apps.names().takeIf { it.isNotEmpty() }?.let { names ->
+        "画面 ${names.sorted().joinToString(", ")}（" + (if (apps.connected) "つながっています" else "つながっていません" + (apps.lastError?.let { ": $it" } ?: "")) + "）"
     }
 
     /** 止める前に、残っている分をもう一度だけ送ってみる（最大 5 秒） */
     fun stop() {
+        apps.stop()
         executor?.shutdownNow()
         executor = null
         flush(deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5))
@@ -118,8 +143,13 @@ class RelayWiki(
         mainCall("/api/logout", kotlinx.serialization.json.buildJsonObject { put("player", kotlinx.serialization.json.JsonPrimitive(player)) })
 
     /** `/plugwiki edit`：メインの Wiki に、Web で編集する許可のリンクを作ってもらう */
-    fun issueEditLink(by: String): PlugWikiCore.ImageResult =
-        mainCall("/api/edit-link", kotlinx.serialization.json.buildJsonObject { put("by", kotlinx.serialization.json.JsonPrimitive(by)) })
+    fun issueEditLink(by: String, admin: Boolean = false, uuid: java.util.UUID? = null): PlugWikiCore.ImageResult =
+        mainCall("/api/edit-link", kotlinx.serialization.json.buildJsonObject {
+            put("by", kotlinx.serialization.json.JsonPrimitive(by))
+            uuid?.let { put("uuid", kotlinx.serialization.json.JsonPrimitive(it.toString())) }
+            // 管理者かどうかは、このサーバーの権限で決める（メインは API キーで、このサーバーを信じる）
+            put("admin", kotlinx.serialization.json.JsonPrimitive(admin))
+        })
 
     /** メインの Wiki の API を呼び、`ok` / `message` / `url` の答えを受け取る */
     private fun mainCall(api: String, body: kotlinx.serialization.json.JsonObject): PlugWikiCore.ImageResult {
@@ -135,33 +165,6 @@ class RelayWiki(
         }
         if (res.statusCode() == 401) return PlugWikiCore.ImageResult(false, "メインの Wiki に API キーを断られました。config.yml の api-key を確認してください")
         if (res.statusCode() == 404) return PlugWikiCore.ImageResult(false, "メインの Wiki の PlugWiki が古いため使えません。メインの PlugWiki を更新してください")
-        return runCatching {
-            val o = Json.parseToJsonElement(res.body()).jsonObject
-            PlugWikiCore.ImageResult(
-                ok = o["ok"]!!.jsonPrimitive.content.toBoolean(),
-                message = o["message"]!!.jsonPrimitive.content,
-                url = o["url"]?.jsonPrimitive?.contentOrNull,
-            )
-        }.getOrElse { PlugWikiCore.ImageResult(false, "メインの Wiki から思わぬ応答がありました: HTTP ${res.statusCode()}") }
-    }
-
-    fun addImage(name: String, url: String, by: String): PlugWikiCore.ImageResult {
-        val body = kotlinx.serialization.json.buildJsonObject {
-            put("name", kotlinx.serialization.json.JsonPrimitive(name))
-            put("url", kotlinx.serialization.json.JsonPrimitive(url))
-            put("by", kotlinx.serialization.json.JsonPrimitive(by))
-        }
-        val req = write("/api/images")
-            .header("Content-Type", "application/json")
-            .timeout(java.time.Duration.ofSeconds(60))
-            .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
-            .build()
-        val res = try {
-            send(req)
-        } catch (e: Exception) {
-            return PlugWikiCore.ImageResult(false, "メインの Wiki（$baseUrl）に届きません: $e")
-        }
-        if (res.statusCode() == 401) return PlugWikiCore.ImageResult(false, "メインの Wiki に API キーを断られました。config.yml の api-key を確認してください")
         return runCatching {
             val o = Json.parseToJsonElement(res.body()).jsonObject
             PlugWikiCore.ImageResult(
@@ -225,6 +228,149 @@ class RelayWiki(
     override fun pageUrl(path: String): String = linkBaseUrl + PagePaths.urlPath(PagePaths.require(path))
 
     override fun fileUrl(path: String): String = linkBaseUrl + PagePaths.fileUrlPath(PagePaths.require(path))
+
+    // ---- 配布する zip（URL をすぐ使えるよう、送信待ちにせずその場で送る） ----
+
+    override fun putDownload(name: String, file: java.nio.file.Path): com.eastcompany.eastsub.plugWiki.api.DownloadInfo {
+        require(DownloadStore.validApiName(name)) { DownloadStore.NAME_RULE + ": " + name }
+        val req = write("/api/downloads/$serverId/$name")
+            .header("Content-Type", "application/zip")
+            .header(INSTANCE_HEADER, instanceId)
+            .timeout(Duration.ofMinutes(10))
+            .PUT(HttpRequest.BodyPublishers.ofFile(file))
+            .build()
+        val res = try {
+            send(req)
+        } catch (e: Exception) {
+            throw IllegalStateException("メインの Wiki（$baseUrl）に zip を送れません: $e", e)
+        }
+        when (res.statusCode()) {
+            200, 201 -> return downloadInfo(Json.parseToJsonElement(res.body()).jsonObject)
+            400, 413 -> throw IllegalArgumentException("メインの Wiki に断られました: ${res.body()}")
+            401 -> throw IllegalStateException("メインの Wiki に API キーを断られました。config.yml の api-key を確認してください")
+            404 -> throw IllegalStateException("メインの Wiki の PlugWiki が古いため使えません。メインの PlugWiki を 1.2.3 以上にしてください")
+            else -> throw IllegalStateException("メインの Wiki に zip を送れません: HTTP ${res.statusCode()}")
+        }
+    }
+
+    /** 一時的な URL。API キーで署名するので、メインの Wiki と通信しない */
+    override fun downloadUrl(name: String, maxUses: Int, validFor: Duration): String = downloadUrl(name, maxUses, validFor, null)
+
+    override fun downloadUrl(name: String, maxUses: Int, validFor: Duration, player: java.util.UUID?): String {
+        require(DownloadStore.validApiName(name)) { DownloadStore.NAME_RULE + ": " + name }
+        return signedDownloadUrl("$serverId/$name", maxUses, validFor, player)
+    }
+
+    internal fun signedDownloadUrl(fullName: String, maxUses: Int, validFor: Duration, player: java.util.UUID? = null): String =
+        DownloadToken.append(linkBaseUrl + DownloadStore.PREFIX + fullName, DownloadToken.create(apiKey, fullName, maxUses, validFor, player))
+
+    // ---- 落とされた知らせ（メインの Wiki に数秒ごとに問い合わせる。受け取るプラグインがいるときだけ） ----
+
+    private val downloadListeners = java.util.concurrent.CopyOnWriteArrayList<java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>>()
+    private var eventsEpoch: String? = null
+    private var eventsAfter = 0L
+
+    override fun addDownloadListener(listener: java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>) {
+        downloadListeners.addIfAbsent(listener)
+    }
+
+    override fun removeDownloadListener(listener: java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>) {
+        downloadListeners.remove(listener)
+    }
+
+    /** メインの Wiki に、このサーバーの zip が落とされたか問い合わせて、知らせる */
+    internal fun pollDownloadEvents() {
+        if (downloadListeners.isEmpty()) return
+        val req = write("/api/downloads/events?server=$serverId&after=$eventsAfter").timeout(Duration.ofSeconds(10)).GET().build()
+        val res = runCatching { send(req) }.getOrNull()?.takeIf { it.statusCode() == 200 } ?: return
+        val o = Json.parseToJsonElement(res.body()).jsonObject
+        val epoch = o["epoch"]!!.jsonPrimitive.content
+        if (eventsEpoch != null && epoch != eventsEpoch) {
+            // メインの Wiki が起動し直した（番号が振り直されている）ので、最初から読み直す
+            eventsEpoch = epoch
+            eventsAfter = 0
+            return pollDownloadEvents()
+        }
+        eventsEpoch = epoch
+        eventsAfter = o["next"]!!.jsonPrimitive.content.toLong()
+        for (je in o["events"]!!.jsonArray) {
+            val e = je.jsonObject
+            val event = com.eastcompany.eastsub.plugWiki.api.DownloadEvent(
+                e["server"]!!.jsonPrimitive.content, e["name"]!!.jsonPrimitive.content,
+                java.util.UUID.fromString(e["player"]!!.jsonPrimitive.content), e["sha1"]!!.jsonPrimitive.content,
+                e["completed"]!!.jsonPrimitive.content == "true", e["bytes"]!!.jsonPrimitive.content.toLong(),
+                Instant.parse(e["at"]!!.jsonPrimitive.content),
+            )
+            for (l in downloadListeners) runCatching { l.accept(event) }.onFailure { log.warn("ダウンロードの知らせを受けたプラグインでエラー", it) }
+        }
+    }
+
+    override fun getDownload(name: String): com.eastcompany.eastsub.plugWiki.api.DownloadInfo? =
+        listDownloads().firstOrNull { it.server == serverId && it.name == name }
+
+    override fun deleteDownload(name: String): Boolean {
+        if (!DownloadStore.validApiName(name)) return false
+        val res = runCatching { send(write("/api/downloads/$serverId/$name").DELETE().build()) }.getOrNull() ?: return false
+        return res.statusCode() == 204
+    }
+
+    /** メインの Wiki の GitHub の状態（`/plugwiki downloads`）。使っていない・わからなければ null */
+    fun githubInfo(): Pair<String, Map<String, String>>? {
+        val res = runCatching { send(write("/api/downloads/github").GET().build()) }.getOrNull()?.takeIf { it.statusCode() == 200 } ?: return null
+        val o = Json.parseToJsonElement(res.body()).jsonObject
+        val summary = o["summary"]?.jsonPrimitive?.contentOrNull ?: return null
+        val states = o["states"]?.jsonObject.orEmpty().mapValues { it.value.jsonPrimitive.content }
+        return summary to states
+    }
+
+    /** `/plugwiki downloads sync`：メインの Wiki に、GitHub を今すぐ確かめてもらう */
+    fun githubSync(): List<String> {
+        val req = write("/api/downloads/github/sync").timeout(Duration.ofMinutes(10)).POST(HttpRequest.BodyPublishers.noBody()).build()
+        val res = runCatching { send(req) }.getOrElse { return listOf("メインの Wiki に届きません: $it") }
+        if (res.statusCode() != 200) return listOf("メインの Wiki に頼めませんでした（HTTP ${res.statusCode()}）。メインの PlugWiki が古いかもしれません")
+        return Json.parseToJsonElement(res.body()).jsonObject["lines"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
+    }
+
+    override fun listDownloads(): List<com.eastcompany.eastsub.plugWiki.api.DownloadInfo> {
+        val req = write("/api/downloads").GET().build()
+        val res = runCatching { send(req) }.getOrNull()?.takeIf { it.statusCode() == 200 } ?: return emptyList()
+        return Json.parseToJsonElement(res.body()).jsonArray.map { downloadInfo(it.jsonObject) }
+    }
+
+    /**
+     * メインの Wiki（独立サーバー）の管理を呼ぶ（`/plugwiki remote ...`）。通信するので、メインスレッドでは呼ばない。
+     * @return 成功したか と、プレイヤーに見せる行
+     */
+    fun remoteAdmin(action: String): Pair<Boolean, List<String>> {
+        require(action in RemoteAdmin.ACTIONS) { "知らない操作です: $action" }
+        val builder = write("/api/admin/$action").timeout(Duration.ofMinutes(3)) // update は jar を落とすので長め
+        val req = if (action == "status") builder.GET().build() else builder.POST(HttpRequest.BodyPublishers.noBody()).build()
+        val res = try {
+            send(req)
+        } catch (e: Exception) {
+            return false to listOf("メインの Wiki（$baseUrl）に届きません: ${e.message ?: e.javaClass.simpleName}")
+        }
+        return when (res.statusCode()) {
+            401 -> false to listOf("メインの Wiki に断られました。config.yml の api-key が、メインの Wiki のキーと合っていません")
+            else -> runCatching {
+                val o = Json.parseToJsonElement(res.body()).jsonObject
+                (o["ok"]!!.jsonPrimitive.content == "true") to o["lines"]!!.jsonArray.map { it.jsonPrimitive.content }
+            }.getOrElse {
+                false to listOf("メインの Wiki が、この操作に対応していません（HTTP ${res.statusCode()}。PlugWiki が古い可能性があります）")
+            }
+        }
+    }
+
+    /** メインの Wiki の応答から作る。URL はプレイヤーに見せる住所（public-url）に合わせる */
+    private fun downloadInfo(o: kotlinx.serialization.json.JsonObject): com.eastcompany.eastsub.plugWiki.api.DownloadInfo {
+        val server = o["server"]!!.jsonPrimitive.content
+        val name = o["name"]!!.jsonPrimitive.content
+        val sha1 = o["sha1"]!!.jsonPrimitive.content
+        return com.eastcompany.eastsub.plugWiki.api.DownloadInfo(
+            server, name, linkBaseUrl + DownloadStore.urlPath("$server/$name", sha1), sha1,
+            o["size"]!!.jsonPrimitive.content.toLong(), Instant.parse(o["updatedAt"]!!.jsonPrimitive.content),
+        )
+    }
 
     // ---- 送信 ----
 
@@ -308,6 +454,8 @@ class RelayWiki(
         .timeout(Duration.ofSeconds(30))
         .header("Authorization", "Bearer $apiKey")
         .header("User-Agent", USER_AGENT)
+        .header(SERVER_HEADER, serverId)
+        .header(PRIORITY_HEADER, priority.toString())
 
     private fun get(path: String) = HttpRequest.newBuilder(URI.create(baseUrl + path))
         .timeout(Duration.ofSeconds(10))
@@ -319,6 +467,13 @@ class RelayWiki(
 
     internal companion object {
         const val USER_AGENT = "PlugWiki/1.0 (relay)"
+
+        /** 中継のプロセスの印を送るヘッダー */
+        const val INSTANCE_HEADER = "X-PlugWiki-Instance"
+
+        /** 送ったサーバーの ID と優先度（同じページを複数のサーバーが書いたときに比べる） */
+        const val SERVER_HEADER = "X-PlugWiki-Server"
+        const val PRIORITY_HEADER = "X-PlugWiki-Priority"
 
         /**
          * 中継から送るページが、説明ページ（resource）か自動更新（live）か（削除は plugin）。

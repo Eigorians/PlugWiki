@@ -91,7 +91,7 @@ private suspend fun ApplicationCall.respondWiki(
     status: HttpStatusCode = HttpStatusCode.OK,
     main: DIV.() -> Unit,
 ) {
-    val chrome = wiki.chrome()
+    val chrome = wiki.rendering { wiki.chrome() }
     val now = Instant.now()
     respondHtml(status) {
         lang = "ja"
@@ -222,7 +222,7 @@ private fun crumbsFor(wiki: PlugWikiCore, path: String, title: String): List<Cru
 }
 
 internal suspend fun ApplicationCall.respondPage(wiki: PlugWikiCore, path: String) {
-    val page = wiki.renderPage(path) ?: return respondNotFound(wiki, path)
+    val page = wiki.rendering { wiki.renderPage(path) } ?: return respondNotFound(wiki, path)
     respondWiki(wiki, page.title, crumbsFor(wiki, path, page.title)) {
         pageInfo(wiki.config.title, page.title, page.lastModified)
         div("wiki-body") {
@@ -348,7 +348,7 @@ internal suspend fun ApplicationCall.respondEmojiList(wiki: PlugWikiCore) {
                 h2 { +"リソースパックのアイテム" }
                 when {
                     !packs.isReady -> p { +"リソースパックを読んでいます。しばらくしてから開き直してください。" }
-                    packNames.isEmpty() -> p { +"設定のフォルダに、アイテム（assets/<名前空間>/items）のあるリソースパックが見つかりませんでした。" }
+                    packNames.isEmpty() -> p { +"プラグインが配っている zip（putDownload）に、アイテム（assets/<名前空間>/items）のあるリソースパックがありません。" }
                     else -> {
                         p {
                             +"リソースパック ${packs.packCount} 個のアイテムです。"
@@ -406,10 +406,12 @@ private fun editCrumbs(wiki: PlugWikiCore, path: String, label: String) =
 /** 編集画面。ゲーム内の `/plugwiki edit` のリンクで許可を受けたブラウザーだけが保存でき、保存するとすぐ反映される */
 internal suspend fun ApplicationCall.respondEditor(
     wiki: PlugWikiCore, path: String, text: String? = null, error: String? = null, notice: String? = null,
+    loginOnly: Boolean = false,
 ) {
     val reason = wiki.notEditableReason(path)
     val current = wiki.getPage(path)
-    respondWiki(wiki, "$path の編集", editCrumbs(wiki, path, "編集"), if (reason != null) HttpStatusCode.Forbidden else HttpStatusCode.OK) {
+    val status = if (reason != null || loginOnly) HttpStatusCode.Forbidden else HttpStatusCode.OK
+    respondWiki(wiki, "$path の編集", editCrumbs(wiki, path, "編集"), status) {
         pageInfo(wiki.config.title, "$path の編集", null)
         div("wiki-body") {
             id = "wikibody"
@@ -422,12 +424,16 @@ internal suspend fun ApplicationCall.respondEditor(
             if (notice != null) p("note") { strong { +notice } }
             if (session == null) {
                 div("login-needed") {
-                    strong { +"保存するには、マイクラでの確認が要ります。" }
+                    strong { +(if (loginOnly) "編集するには、マイクラでの確認が要ります。" else "保存するには、マイクラでの確認が要ります。") }
                     +" マイクラで "
                     code { +"/wiki edit" }
                     +"（プロキシでは "
                     code { +"/vwiki edit" }
                     +"）を実行して、チャットに出たリンクをクリックしてください。そのブラウザーで ${wiki.editAccess.sessionLabel}、保存するとすぐ反映されるようになります（荒らし対策。編集した人としてマイクラの名前が残ります）。"
+                }
+                if (loginOnly) {
+                    p { a(href = PagePaths.urlPath(path)) { +"ページに戻る" } }
+                    return@div
                 }
             }
             wiki.meta(path)?.let { m ->
@@ -438,10 +444,20 @@ internal suspend fun ApplicationCall.respondEditor(
             form(action = editUrl(path), method = FormMethod.post, classes = "editor") {
                 hiddenInput(name = "base") { value = current?.let(PageMetaStore::hash) ?: "new" }
                 div("editor-toolbar") {
-                    button(type = ButtonType.button, classes = "open-image-picker") { +"🖼 画像を貼る" }
+                    button(type = ButtonType.button, classes = "toggle-preview") {
+                        title = "出来上がりの見た目を右に出します（編集欄だけでも、ほぼ同じ見た目で書けます）"
+                        attributes["aria-pressed"] = "false"
+                        attributes["hidden"] = "hidden"
+                        +"👁 プレビュー"
+                    }
+                    button(type = ButtonType.button, classes = "follow-caret") {
+                        title = "左でカーソルのある所を、右のプレビューで追いかけて色を付けます"
+                        attributes["aria-pressed"] = "true"
+                        +"📍 カーソルを追う"
+                    }
                     if (session != null) {
                         span("note paste-on") {
-                            +"${session.player} として編集中（${session.expiresAt.format(DATE_TIME)} まで）。画像はコピー＆ペースト（Ctrl+V）かドラッグで貼れます。"
+                            +"${session.player} として編集中（${session.expiresAt.format(DATE_TIME)} まで）。画像はドラッグ、貼り付け（Ctrl+V）、右クリック →「🖼 画像を貼る」でファイルから入れられます。"
                         }
                     }
                 }
@@ -461,20 +477,7 @@ internal suspend fun ApplicationCall.respondEditor(
                     }
                 }
             }
-            dialog("image-picker") {
-                id = "image-picker"
-                div("picker-head") {
-                    strong { +"画像を貼る" }
-                    button(type = ButtonType.button) { id = "image-picker-close"; +"閉じる" }
-                }
-                p("note") {
-                    +"マイクラで "
-                    code { +"/plugwiki image <名前> <URL>" }
-                    +" を実行すると、画像がここに入ります（${wiki.inbox().ttlHours} 時間で消えます）。URL は imgur などの画像の直リンク（https）。"
-                    +"貼った画像は、保存したときにページに保存されます。"
-                }
-                div { id = "image-picker-list" }
-            }
+            script(src = "/static/codemirror.js") { defer = true }
             script(src = "/static/editor.js") { defer = true }
             p("note") {
                 +"書き方は "
@@ -507,6 +510,7 @@ internal suspend fun ApplicationCall.respondEditAccess(wiki: PlugWikiCore, sessi
                     strong { +session.player }
                     +" として、このブラウザーで Wiki を編集できます（${session.expiresAt.format(DATE_TIME)} まで）。"
                 }
+                if (wiki.isAdmin(session)) p { strong { +"管理者" }; +" として扱われます。" }
                 p {
                     +"ページの下の「編集」から書いて保存すると、すぐ反映されます。編集記録には ${session.player} の名前が残ります。"
                     +"編集画面の本文には、画像をコピー＆ペースト（Ctrl+V）するか、画像ファイルをドラッグして貼れます（大きい画像は自動で縮小します）。"
@@ -584,7 +588,7 @@ internal suspend fun ApplicationCall.respondRevision(wiki: PlugWikiCore, path: S
     val current = wiki.getPage(path)
     val isCurrent = current != null && PageMetaStore.hash(current) == RevisionStore.hashOf(revId)
     val reason = wiki.notEditableReason(path)
-    val preview = wiki.renderText(text, path)
+    val preview = wiki.rendering { wiki.renderText(text, path) }
     respondWiki(wiki, "$path の前の版", editCrumbs(wiki, path, "前の版")) {
         pageInfo(wiki.config.title, "$path の前の版", null)
         div("wiki-body") {

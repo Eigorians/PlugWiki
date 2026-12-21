@@ -1,0 +1,19 @@
+{
+  "name": "plugwiki-editor",
+  "private": true,
+  "description": "PlugWiki の編集欄（CodeMirror 6）。npm run build で ../src/main/resources/plugwiki/static/codemirror.js を作る",
+  "scripts": {
+    "build": "esbuild src/cm.js --bundle --minify --format=iife --global-name=PlugWikiCM --target=es2019 --legal-comments=none --outfile=../src/main/resources/plugwiki/static/codemirror.js \"--banner:js=/* PlugWiki editor. Bundles CodeMirror 6 (MIT License, Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others) and Lezer (MIT License). https://codemirror.net */\""
+  },
+  "dependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.3",
+    "@lezer/highlight": "1.2.5",
+    "@lezer/markdown": "1.8.3"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

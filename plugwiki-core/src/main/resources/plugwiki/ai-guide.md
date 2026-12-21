@@ -9,7 +9,7 @@
 > - `{{PLUGIN_JAR}}` … `https://github.com/a-server-dev/PlugWiki/releases/latest/download/PlugWiki.jar`
 > - PlugWikiClient.java を Wiki から取れないときは、この指示書と同じ場所の `plugwiki-client/src/main/java/com/eastcompany/eastsub/plugWiki/client/PlugWikiClient.java` を取る（URL の `plugwiki-core/...` の部分を差し替える）
 >
-> Wiki に届くようになったら、`curl -s <Wiki の URL>/ai-guide.md` で Wiki の版を取り直し、そちらに従う（Wiki で動いている版に合っている）。
+> 次に「wikiを更新」と言われて Wiki に届いたら、`curl -s <Wiki の URL>/ai-guide.md` で Wiki の版を取り直し、そちらに従う（Wiki で動いている版に合っている）。
 <!-- /github-only -->
 
 この文書は、プラグインの作者が、プラグインを作っている AI のセッションに渡すためのものです。Wiki「{{WIKI_TITLE}}」に、そのプラグインの説明ページや、ゲーム内のデータ（ショップの中身、座標、ランキングなど）をリアルタイムで載せられるようにします。
@@ -18,10 +18,30 @@
 - ページは、すべてプラグインから送る。あなた（AI）が Wiki に直接書き込むことはないので、API キーは使わない・聞かない
 - プラグインは、同じサーバーにある PlugWiki にページを渡すだけ。Wiki が別のサーバーにある場合は、そのサーバーの PlugWiki が中継してくれるので、プラグインは Wiki の場所もキーも知らなくてよい
 
+## Wiki を見るのは 2 つのときだけ（トークンの節約）
+
+Wiki（`{{WIKI_URL}}` の指示書・`/api/...`・ページ）を、依頼のたびに読みに行かない。読むと多くのトークンを使うので、読むのは次の 2 つのときだけにする:
+
+1. **依頼者が Wiki のものを貼ったとき**：この指示書、Wiki の URL、ページの本文などが会話に貼られた。貼られたものを使い、それに要ることだけを読む
+2. **依頼者が「wikiを更新」と言ったとき**：下の「wikiを更新 で行うこと」をまとめて行う
+
+それ以外は、手元のもの（`src/main/resources/wiki/` の .md、PlugWikiClient.java、`.plugwiki-features`、この会話にある指示書）だけで作業する。
+
+- 指示書を取り直さない・版を確かめない（手元の指示書のまま進める）
+- `.md` を直す・足す前の「人の編集を取り込む」は、そのたびには行わない。手元の .md を直してよい。印（`<!-- plugwiki: ... -->`）の行は書き換えない。印が新しくならない版は、Wiki が人の編集を優先するので、人の編集は消えない
+- `.md` を直したり足したりした作業の終わりには、一度だけ「Wiki 側の人の編集やページ名の重なりは確かめていません。取り込むときは『wikiを更新』と言ってください」と伝える
+
+### wikiを更新 で行うこと
+
+1. `curl -s {{WIKI_URL}}/api/ai-guide/version` で版を確かめ、新しければ `curl -s {{WIKI_URL}}/ai-guide.md` で指示書を取り直して従う（下の「この指示書の版」）
+2. 「人の編集を取り込む」を行う（新しく足した .md があれば、そのページ名が Wiki に無いかも確かめる）
+3. 取り込んだ結果と、Wiki の説明と食い違っているところがあれば、それを依頼者に伝える
+4. Wiki に届かないときは、そう伝えて手元のまま進める
+
 ## この指示書の版
 
 - 指示書の版: `{{GUIDE_VERSION}}`（PlugWikiClient.java の版: `{{CLIENT_VERSION}}`）
-- 最新の指示書は `{{WIKI_URL}}/ai-guide.md` にある。新しいセッションで続きをするときや、作業が長く続いたときは、`curl -s {{WIKI_URL}}/ai-guide.md` で全文を取り直して従う（Web を読む機能は要約することがあるので、コマンドで取る）
+- 最新の指示書は `{{WIKI_URL}}/ai-guide.md` にある。取り直すのは「wikiを更新」と言われたときだけ。そのときは `curl -s {{WIKI_URL}}/ai-guide.md` で全文を取り直して従う（Web を読む機能は要約することがあるので、コマンドで取る）
 - 版だけを確かめるなら `GET {{WIKI_URL}}/api/ai-guide/version`（キー不要）。JSON の `guide` / `client` が最新の版
   - `guide` がこの指示書の版と違う → 上の URL から取り直し、新しい方に従う。依頼者に「指示書が新しくなっていたので取り直しました」と伝え、「新しい機能を使うか聞く」の節を行う
   - プロジェクトに PlugWikiClient.java があり、その `VERSION` が `client` と違う → `clientUrl` から取り直して差し替える（1 行目の `package` は元のまま）
@@ -42,6 +62,8 @@
 | `changelog` | 変更履歴のページ（`wiki/更新履歴.md`） | すべて |
 | `parts` | 部品：GUI の絵、はじめの値・値段・コマンドの表、画像など、プラグインが知っている事実を「部品」にして、ページに `#part(...)` で差し込む。部品は Web では編集できず、いつもプラグインの内容で最新になる。説明の文章は人が自由に直せるまま（「部品」の節） | GUI・設定の初期値・値段など、コードと食い違うと困る事実をページに書くもの |
 | `multi-server` | サーバーごとに中身が違うリアルタイムのページを、サーバー名の階層に分ける | リアルタイムのページがあり、複数のサーバーに入れるもの |
+| `download` | zip（リソースパックなど）を PlugWiki に配ってもらい、プレイヤーごとの一時的な URL で渡す（`putDownload`。PlugWiki 1.2.3 から）。配ったリソースパックのアイテムは、そのまま Wiki の絵文字（`pack-emoji`）にもなる | リソースパックや配布物の zip を自分で配っているもの |
+| `app` | Wiki に自分の画面（`/app/名前/`）を出す。入力欄・ボタン・リアルタイムの表示など、中身も動きもプラグインが決める。ページには `#app(名前)` で埋め込める（「プラグインの画面」の節。PlugWiki 1.2.3 から） | ブラウザーから見たり操作したりできると便利なもの（設定・管理・投票・ショップの在庫など） |
 
 ### 新しい機能を使うか聞く
 
@@ -127,7 +149,7 @@
 ### 手順 6：完了を報告する
 
 - 次のセッションでも最新の指示書を使えるように、プロジェクトの CLAUDE.md（無ければ作る。AGENTS.md などを使っているならそちら）に次の 1 行を足すことを依頼者に提案し、OK なら足す：
-  `Wiki（PlugWiki）連携を触るときは、先に curl -s {{WIKI_URL}}/ai-guide.md で最新の指示書を全文読み、それに従う（PlugWikiClient.java の版もその手順で確かめる。指示書に増えた機能は .plugwiki-features と比べて、使うか聞く）。src/main/resources/wiki/ の .md を直す・足す前には、毎回その指示書の「人の編集を取り込む」を行う。コードを変えて Wiki の説明と食い違ったら、毎回、直す文を提案するか依頼者に聞く`
+  `Wiki（PlugWiki）は、依頼のたびには読みに行かない（トークンの節約）。読むのは、依頼者が Wiki のもの（指示書・URL・ページ）を貼ったときと、「wikiを更新」と言ったときだけ。「wikiを更新」と言われたら、curl -s {{WIKI_URL}}/ai-guide.md で最新の指示書を全文読み、その「wikiを更新 で行うこと」を行う（PlugWikiClient.java の版、増えた機能と .plugwiki-features、人の編集の取り込み）。それ以外は手元の src/main/resources/wiki/ の .md だけで作業する。コードを変えて手元の .md の説明と食い違ったら、毎回、直す文を提案するか依頼者に聞く`
 - 「機能の一覧」の全部の機能について、使うか使わないかを `.plugwiki-features` に記録する（次に指示書が新しくなったとき、増えた機能だけを聞くため）
 - 作ったページの一覧（ページ名、URL `{{WIKI_URL}}/pages/ページ名`、起動時に送るか、いつ送るか）
 - 記事メニュー（左のメニュー）に載せたい場合の案内。Wiki のトップページの「登録ページ一覧」には自動で並ぶ。記事メニューは atwiki から取り込んでいることがあり、その場合は atwiki 側のメニューに足す必要がある
@@ -176,7 +198,7 @@
 
 ### 人の編集を取り込む
 
-`wiki/` の .md を変更する前（ページを足す・直す・消すとき。変更履歴への追記も含む）に、毎回行う。ほかの作業のついでに .md を直すときも省かない:
+「wikiを更新」と言われたとき（と、依頼者が取り込みを頼んだとき）に行う。.md を直すたびには行わない（「Wiki を見るのは 2 つのときだけ」）:
 
 1. `GET {{WIKI_URL}}/api/human-edits?root=<root>` と `GET {{WIKI_URL}}/api/human-edits?root=commands/<root>`（コマンドのページ）で、人が編集したまま、まだプラグインに取り込んでいないページを調べる（`root` はこのプラグインの階層）。JSON の `path` / `by`（編集した人）/ `at`（日時）/ `mark`（取り込み済みの印）を使う
    - Wiki に届かないときは、取り込みを飛ばして作業を続けてよい（印を書かなければ、人の編集は消えない）。ただし、印は書かない。完了の報告で「Wiki に届かず、人の編集を確かめられなかった」と依頼者に伝え、届くようになったら取り込むことを提案する
@@ -190,7 +212,7 @@
 3. 取り込んだことを依頼者に伝える（どのページを、誰の編集から取り込んだか）。そのあとで、頼まれた変更を同じ .md に加えてよい（印があれば、取り込みと変更を一度に出せる）
 4. 人の編集の内容が、プラグインの今の動きと合わない（間違っている）と思ったら、勝手に消さずに依頼者に確認する
 
-**新しい .md を足すとき**（ページを増やす・下に分ける・`commands/` へ移すとき）は、上に加えて、そのページ名が Wiki にまだ無いことを確かめる:
+**新しい .md を足したとき**（ページを増やす・下に分ける・`commands/` へ移すとき）は、「wikiを更新」のときに、そのページ名が Wiki にまだ無いことを確かめる（それまでは、足したページの名前を作業の終わりに伝えておく）:
 
 - `GET {{WIKI_URL}}/api/pages/<ページ名>` が 404 なら足してよい
 - 200 なら、人が作ったページがある（`human-edits` には出てこない、人が一から作ったページ。たとえばプレイヤーが書いた攻略ページ）。そのまま同じ名前の .md を足すと、プラグインの内容で上書きされてしまう。足さずに依頼者に知らせ、別の名前にするか、そのページの本文を .md に取り込んでから足すかを聞く（取り込むなら、本文の root は `{{root}}` に戻す）
@@ -233,7 +255,14 @@ Kotlin でも同じ（`wiki.putPage("ショップ", buildString { ... })`）。
 | `putCommandPage(コマンド, 本文)` / `deleteCommandPage(コマンド)` | コマンドのページ（`commands/root/コマンド`）をコードから作る・消す。ふつうは `wiki/commands/` に置けばよい |
 | `putFile(名前, バイト列)` | 画像を送る（png / jpg / gif / webp） |
 | `pageUrl(名前)` | ページの URL（ゲーム内でクリックできるリンクを出すときに。PlugWiki が無ければ null） |
+| `fileUrl(名前)` | `putFile` で送った画像の URL（ゲーム内でリンクを出すときに。ページの中では使わず `/files/...` と書く）。PlugWiki が無ければ null |
+| `putDownload(ファイル名, zip のパス)` | zip（リソースパックなど）を PlugWiki に配ってもらう（PlugWiki 1.2.3 から）。ファイル名は `pack.zip` のように名前だけで、頭にプラグイン名が付く。裏で送り、`CompletableFuture<Download>` を返す（`sha1` が入る。PlugWiki が無ければ null）。古い PlugWiki や送れないときは失敗するので、自分で配る形に戻す |
+| `downloadUrl(ファイル名, プレイヤーの UUID)` | プレイヤーに渡す一時的な URL（3 回・30 分まで。`downloadUrl(ファイル名, 回数, 期限, UUID)` でも。UUID を付けないと知らせが来ない）。PlugWiki は既定でこの URL でしか配らないので、`Download` の `url` ではなく、送るたびにこれを作って `setResourcePack` に渡す。チャットにリンクを出すときも同じ。通信しないのでメインスレッドでよい。PlugWiki が無い・古ければ null |
+| `onDownloaded(e -> ...)` | プレイヤー用の URL で zip が落とされたら呼ばれる（`player`、`file`、落とした版の `sha1`、最後まで送れたか `completed`）。ブラウザーで落とした人もわかるので、パックを入れ替えたときに古い版の人へ知らせるのに使う。PlugWiki のスレッドから呼ばれる |
+| `getDownload(ファイル名)` / `deleteDownload(ファイル名)` / `isDownloadAvailable()` | 配っている zip の情報（メインスレッドでは呼ばない）・配布をやめる・PlugWiki が配布に対応しているか |
 | `getPage(名前)` | 今の本文（中継モードではネットワーク越しになるので、メインスレッドでは呼ばない） |
+| `registerApp(名前, app)` / `unregisterApp(名前)` | Wiki の `/app/名前/` に自分の画面を出す・やめる（「プラグインの画面」の節）。出せたら true。PlugWiki が無い・古ければ false |
+| `appUrl(名前)` | 画面の URL（ゲーム内でリンクを出すときに。PlugWiki が無い・古ければ null） |
 | `isAvailable()` | 同じサーバーに PlugWiki があるか |
 | `close()` | onDisable で呼ぶ |
 
@@ -269,6 +298,46 @@ summary: /sc で開く設定画面の GUI
 - 部品の中では `#part` は使えない（入れ子にしない）
 - 部品が無いときは、ページに「部品はまだありません」と出る。Wiki のページ一覧の下に、部品ごとに使っているページが出る（どのページからも使われていない部品は赤く出る）
 - 部品の中身は、コードを変えたら同じ作業の中で直してよい（人が編集しないので、「人の編集を取り込む」も依頼者への確認も要らない）
+
+### プラグインの画面
+
+`registerApp` すると、Wiki の `{{WIKI_URL}}/app/名前/` がこのプラグインの画面になる。HTML・JavaScript・CSS・画像・JSON など、返すものも、クリックや入力のときの動きも、すべてプラグインが決める（Wiki は中身を見ずに渡すだけ）。中継モードのサーバーでもポートを開けずに出せる。
+
+```
+// onEnable（publishResources の後など）
+wiki.registerApp("shop", new PlugWikiClient.App() {
+    @Override public PlugWikiClient.Response handle(PlugWikiClient.Request req) {
+        switch (req.path()) {
+            case "/": return PlugWikiClient.Response.html(PAGE_HTML);          // 画面の本体
+            case "/api/items": return PlugWikiClient.Response.json(itemsJson()); // fetch("api/items")
+            case "/api/buy": {
+                if (req.viewer() == null) return new PlugWikiClient.Response(403, "text/plain; charset=utf-8", "ログインしてください".getBytes(StandardCharsets.UTF_8), Map.of());
+                String item = req.params().get("item");
+                Bukkit.getScheduler().runTask(plugin, () -> buy(req.viewer().uuid(), item)); // ゲームに触るのはメインスレッドで
+                return PlugWikiClient.Response.json("{\"ok\":true}");
+            }
+            default: return PlugWikiClient.Response.notFound();
+        }
+    }
+    @Override public void onSocket(PlugWikiClient.Socket s) {          // new WebSocket(new URL("live", location.href))
+        sockets.add(s);                                                // 在庫が変わったら s.send(json) で全員に送る
+        s.onMessage(text -> { /* 画面からの入力 */ });
+        s.onClose(() -> sockets.remove(s));
+    }
+});
+```
+
+- 名前は英数字と `_` `-` だけ（32 文字まで）。プラグイン名を小文字にしたもの（`shop`、`smartchat`）を使うとぶつからない。画面が 2 つ以上あるなら、1 つの名前の下でパスを分ける（`/app/shop/admin`）
+- `req.path()` は `/app/名前` より後ろ（`/`、`/api/items`）。`req.params()` でクエリとフォームの中身、`req.bodyText()` で JSON などの本文が取れる
+- **見ている人**：`req.viewer()`（WebSocket は `s.viewer()`）に、名前・UUID・管理者か（`admin`。ゲームで `plugwiki.admin` を持っている）が入る。ゲームで `/wiki edit` のリンクを開いたブラウザーだけで、それ以外は `null`。書き換え・購入など人によって許すことを変える操作は、必ず viewer で確かめる（画面の JavaScript から送られてくる名前は信じない）
+- **URL は相対パスで書く**：`fetch("api/items")`、`<link href="style.css">`、`<form action="buy">`、`new WebSocket(new URL("live", location.href).href.replace(/^http/, "ws"))`。`/` で始めると Wiki の一番上を指し、見ている人が分からなくなる
+- **画面は Wiki から切り離して出る**（sandbox）。クッキー・localStorage・sessionStorage は使えない（覚えておくものはプラグインが持ち、人は viewer の UUID で見分ける）。答えの `Set-Cookie` は Wiki が外す。画面の JavaScript から Wiki のページやログインには触れない。外部の CDN のスクリプトや画像、`alert`/`confirm`、新しいタブで開く、ダウンロードは使える
+- **スレッド**：`handle` と `onSocket`・`onMessage` は PlugWiki のスレッドから呼ばれる。プレイヤー・ワールド・インベントリに触るときは `Bukkit.getScheduler().runTask` でメインスレッドへ渡す。`handle` は 30 秒以内に返す（ゲームの処理を待つなら `callSyncMethod(...).get(5, SECONDS)` など）。`s.send` はどのスレッドから呼んでもよい
+- **HTML に入れる文字はエスケープする**：プレイヤーの名前・チャット・アイテム名などをそのまま HTML に入れない（`&` `<` `>` `"` を置き換える。JavaScript では `textContent` を使う）。Wiki は守られるが、その画面の中では悪さができてしまう
+- 大きさの上限：送られてくるのは 8MB、返すのは 16MB まで
+- サーバーやプラグインが止まっているあいだは、Wiki が「つながっていません」と出す。`onDisable` の `wiki.close()` で画面もやめる
+- Wiki のページには `#app(名前)` だけの行で埋め込める（`#app(名前/パス, 高さ)`。高さは px で、省くと 480）。説明ページ（`wiki/` の .md）に置き、画面の使い方の説明はその周りに書く
+- ゲーム内でリンクを出すときは `wiki.appUrl("shop")` を使う（Wiki の URL をコードに書かない）
 
 ### コマンドのページ
 
@@ -313,7 +382,7 @@ summary: /sc で開く設定画面の GUI
 プラグインのコードを変えたら（あなた（AI）の決まり）、作業の最後に毎回、その変更が Wiki の説明（`wiki/` の .md：コマンド、設定、GUI の絵、遊び方など）と食い違っていないかを確かめる。食い違いがあれば:
 
 1. 依頼者に聞く：「Wiki の ○○ のページが今の動きと合わなくなりました（どこがどう違うかを具体的に）。直す文を提案しますか？」
-2. 「はい」なら、まず「人の編集を取り込む」を行い、Wiki の今の本文（プレイヤーが直した内容を含む）をもとに、直した文を作って見せる。直すところだけを示し、ほかの文は勝手に書き換えない
+2. 「はい」なら、手元の .md をもとに、直した文を作って見せる（Wiki は読みに行かない。プレイヤーの直しも合わせたいなら、依頼者に「wikiを更新」と言ってもらう）。直すところだけを示し、ほかの文は勝手に書き換えない
 3. 依頼者が OK したら .md に反映する（変更履歴を載せていれば、そちらにも追記する）
 4. 反映したら聞く：「コミットして push しますか？ Wiki に出るのは、次にこのプラグインをサーバーに入れて起動したときです」
 5. 「直さない」と答えたら何もしない。次に同じ食い違いを見つけたら、また聞く
@@ -347,7 +416,7 @@ summary: /sc で開く設定画面の GUI
 変更するたびに追記する（あなた（AI）の決まり）:
 
 - このプラグインのコードを変更したら、同じ作業の中で `wiki/更新履歴.md` に追記する。プレイヤーから見て変わらない変更（内部の整理など）は書かなくてよい
-- 追記の前に、毎回「人の編集を取り込む」を行う（変更履歴もプレイヤーが Wiki で直せる。取り込まずに追記した版は Wiki に反映されず、人の編集が優先されたままになる）
+- 追記は手元の .md にする（そのたびに Wiki は読まない）。変更履歴もプレイヤーが Wiki で直せるので、人が直していた場合は、「wikiを更新」で取り込むまで追記は Wiki に出ない（人の編集が優先されたままになる）
 - バージョンを上げていない変更は、先頭に `## 次のバージョン（未リリース）` を作ってそこに書き、バージョンを上げたときに見出しを付け替える
 - この決まりを次のセッションでも守れるように、プロジェクトの CLAUDE.md（無ければ作る。AGENTS.md などを使っているならそちら）に次の 1 行を足すことを依頼者に提案し、OK なら足す：
   `プラグインを変更したら src/main/resources/wiki/更新履歴.md に追記する（PlugWiki の更新履歴ページになる）。追記の前に、Wiki の指示書の「人の編集を取り込む」を行う（Wiki で人が直した変更履歴を消さないため）`
@@ -359,8 +428,8 @@ summary: /sc で開く設定画面の GUI
 - ページ同士のリンク: `[[ページ名]]` または `[[表示名>ページ名]]`（プラグインのページなら `[[表示名>{{root}}/ページ名]]`）
 - 外部リンク: `[[表示名>https://...]]` または `[表示名](https://...)`
 - Wiki 内のページへのリンクに URL（`{{WIKI_URL}}/pages/...` など）を書かない。必ず `[[表示名>ページ名]]` を使う（ドメインは PlugWiki が受け持つので、URL が変わってもリンクが壊れない）
-- 画像: `![説明](/files/{{root}}/ファイル名)`。こちらもドメインを付けない
-- 文字の色: `&color(色){文字}`（背景も付けるなら `&color(文字の色,背景色){文字}`）。色は `red` などの英語の名前か `#ff0000`。表のマスは、先頭に `BGCOLOR(色):`（背景）や `COLOR(色):`（文字）を書く。色は大事なところだけに使う
+- 画像: `![説明](/files/{{root}}/ファイル名)`。こちらもドメインを付けない。大きさは説明の後ろに `|` で書く（`![ボール|200](...)` は横 200px、`|50%` は本文の幅の半分、`|200x100` は横と縦）
+- 文字の色: `&color(色){文字}`（背景も付けるなら `&color(文字の色,背景色){文字}`）。色は `red` などの英語の名前か `#ff0000`。文字の大きさは `&size(24){文字}`（8〜64 の px）。表のマスは、先頭に `BGCOLOR(色):`（背景）や `COLOR(色):`（文字）を書く。色は大事なところだけに使う
 - アイテムの表示名などに付いたマイクラの書式記号（`§b`、`§l` など）は、そのまま書いてよい（Wiki が色・太字にして見せる。インベントリの絵の「表示名」と、ページのタイトルでは記号を取り除く）。Adventure の `Component` は `LegacyComponentSerializer.legacySection().serialize(c)` で `§` の付いた文字にできる。色が要らなければ `PlainTextComponentSerializer.plainText().serialize(c)`
 - Minecraft のアイテム・ブロックは `:名前:` で絵文字（ゲームの画像）として表示できる
   - 名前は Material の ID の小文字（`DIAMOND_SWORD` → `:diamond_sword:`、Java では `material.getKey().getKey()`、Kotlin では `material.key.key`）
@@ -373,6 +442,7 @@ summary: /sc で開く設定画面の GUI
 - `#contents` だけの行 → そこに見出しの目次が入る（見出しの絵文字は目次にも絵で出る。太字や色は外れて文字になる）
 - `#ls(階層)` だけの行 → その階層の下のページの一覧が入る
 - `#region` または `#region(タイトル)` から `#endregion` まで → 折りたたみ（それぞれ単独の行に書く）
+- `#app(名前)` だけの行 → プラグインの画面を埋め込む（「プラグインの画面」の節）
 - インベントリの画面（プラグインのメニュー・ショップ・レシピ）は、画像ではなく ```` ```inventory ```` のブロックで、ゲームと同じ見た目に描ける。ゲーム内の GUI を説明するときはこれを使う
   - ```` ```inventory チェスト 3段 「タイトル」 ```` の中に、1 行 1 段、`|` 区切りで 9 マス。マスは `アイテム*個数#番号「表示名」`（アイテムは絵文字の名前。個数・番号・表示名は省ける。空のマスは空のまま）
   - 番号はマスの左上に出る。**GUI のすぐ下（空行 1 つだけ空けて）に番号付きリスト**（`1. 説明`）を書くと、その番号の説明になる。説明は長文でよい（何が起きるか、条件、値段など）。同じ番号を複数のマスに付けてよい（飾りのガラス板など）

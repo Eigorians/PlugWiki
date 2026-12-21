@@ -40,7 +40,8 @@ class RecipePublisher(private val plugin: PlugWikiPaper) : Listener {
         last = md
         plugin.server.scheduler.runTaskAsynchronously(plugin, Runnable {
             try {
-                if (plugin.wiki.getPage(PagePaths.RECIPES) != md) plugin.wiki.putPage(PagePaths.RECIPES, md)
+                // 同じ中身でも送る（Wiki はこのサーバーが書いたと覚え、優先度を比べる。中身が同じなら書き込みはしない）
+                plugin.wiki.putPage(PagePaths.RECIPES, md)
             } catch (e: Exception) {
                 last = null
                 plugin.slF4JLogger.warn("レシピ一覧のページを送れませんでした: {}", e.message)

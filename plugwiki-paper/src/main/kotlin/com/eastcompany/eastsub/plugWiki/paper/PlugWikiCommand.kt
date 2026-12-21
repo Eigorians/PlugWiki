@@ -10,12 +10,13 @@ import net.kyori.adventure.text.format.TextDecoration
 /**
  * /plugwiki          … Wiki の URL を表示（誰でも）
  * /plugwiki status   … 起動状態とページ数（plugwiki.admin）
+ * /plugwiki downloads … 配っている zip（putDownload で置かれたもの）と、どこから配っているか（plugwiki.admin）
  * /plugwiki reload   … config.yml を読み直して再起動（plugwiki.admin）
+ * /plugwiki remote <status|reload|restart|update|rollback> … メインの Wiki が独立サーバーなら、状態を見る・読み直す・起動し直す・最新のリリースに替える・1 つ前に戻す（plugwiki.admin）
  * /plugwiki edit    … Web で編集できるようにするリンクを出す。開いたブラウザーで、保存がそのまま自分の名前で反映される（plugwiki.edit）
  * /plugwiki revert <プレイヤー> [時間] [confirm] … その人が Web で書いた編集をまとめて戻す（plugwiki.admin。confirm なしは確認だけ）
  * /plugwiki logout <プレイヤー> … その人の Web で編集する許可を全部やめる（plugwiki.admin）
  * /plugwiki image   … /plugwiki edit と同じ
- * /plugwiki image <名前> <URL> … URL の画像を一時置き場に入れる。編集画面の「画像を貼る」で選べる（plugwiki.edit）
  */
 class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
 
@@ -36,6 +37,28 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
             "status" -> {
                 if (!sender.hasPermission(ADMIN)) return noPermission(source)
                 sender.sendMessage(Component.text("PlugWiki: " + plugin.wiki.statusLine(), NamedTextColor.GREEN))
+            }
+
+            "downloads" -> {
+                if (!sender.hasPermission(ADMIN)) return noPermission(source)
+                val sync = args.getOrNull(1).equals("sync", true)
+                if (sync) sender.sendMessage(Component.text("GitHub を確かめています…", NamedTextColor.GRAY))
+                plugin.downloadReport(sync) { lines ->
+                    lines.forEachIndexed { i, l ->
+                        var msg = Component.text(l.text, if (!l.ok) NamedTextColor.RED else if (i == 0) NamedTextColor.GREEN else NamedTextColor.GRAY)
+                        l.url?.let { u -> msg = msg.append(Component.text(" [ダウンロード]", NamedTextColor.AQUA).clickEvent(ClickEvent.openUrl(u))) }
+                        sender.sendMessage(msg)
+                    }
+                }
+            }
+
+            "remote" -> {
+                if (!sender.hasPermission(ADMIN)) return noPermission(source)
+                val action = args.getOrNull(1)?.lowercase().orEmpty().ifEmpty { "status" }
+                if (action != "status") sender.sendMessage(Component.text("メインの Wiki に頼んでいます…", NamedTextColor.GRAY))
+                plugin.remoteReport(action) { lines ->
+                    lines.forEach { l -> sender.sendMessage(Component.text(l.text, if (l.ok) NamedTextColor.GRAY else NamedTextColor.RED)) }
+                }
             }
 
             "reload" -> {
@@ -93,30 +116,19 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
 
             "image" -> {
                 if (!sender.hasPermission(EDIT)) return noPermission(source)
-                if (args.size == 1) return issueEditLink(sender)
-                val name = args.getOrNull(1)
-                val url = args.getOrNull(2)
-                if (name == null || url == null || args.size > 3) return sender.sendMessage(
-                    Component.text("使い方: /plugwiki image <名前> <URL>（URL は imgur などの画像の直リンク）。編集画面へのコピー＆ペーストは /wiki edit のリンクを開くとできます", NamedTextColor.RED),
-                )
-                sender.sendMessage(Component.text("画像を取得しています…", NamedTextColor.GRAY))
-                plugin.addImage(name, url, sender.name) { r ->
-                    var msg = Component.text(r.message, if (r.ok) NamedTextColor.GREEN else NamedTextColor.RED)
-                    r.url?.let { u ->
-                        msg = msg.append(Component.text(" [見る]", NamedTextColor.AQUA).clickEvent(ClickEvent.openUrl(u)))
-                    }
-                    sender.sendMessage(msg)
-                }
+                // 画像は Web の編集画面で上げる。/plugwiki image は /plugwiki edit と同じ
+                if (args.size > 1) sender.sendMessage(Component.text("ゲームから画像を入れるのはやめました。リンクを開いた編集画面で、画像をドラッグするか貼り付け（Ctrl+V）、または右クリック →「🖼 画像を貼る」でファイルを選んでください", NamedTextColor.YELLOW))
+                return issueEditLink(sender)
             }
 
-            else -> sender.sendMessage(Component.text("使い方: /plugwiki [edit|image <名前> <URL>|status|reload|revert <プレイヤー>|logout <プレイヤー>]", NamedTextColor.RED))
+            else -> sender.sendMessage(Component.text("使い方: /plugwiki [edit|status|downloads [sync]|reload|remote <status|reload|restart|update|rollback>|revert <プレイヤー>|logout <プレイヤー>]", NamedTextColor.RED))
         }
     }
 
     /** Web で編集する許可のリンクを、クリックできる形でチャットに出す */
     private fun issueEditLink(sender: org.bukkit.command.CommandSender) {
         if (sender !is org.bukkit.entity.Player) return sender.sendMessage(Component.text("ゲーム内のプレイヤーだけが使えます", NamedTextColor.RED))
-        plugin.issueEditLink(sender.name) { r ->
+        plugin.issueEditLink(sender.name, sender.hasPermission(ADMIN), sender.uniqueId) { r ->
             var msg = Component.text(r.message, if (r.ok) NamedTextColor.GREEN else NamedTextColor.RED)
             r.url?.let { u ->
                 msg = msg.append(
@@ -129,11 +141,17 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
     }
 
     override fun suggest(source: CommandSourceStack, args: Array<String>): Collection<String> {
+        if (args.size == 2 && args[0].equals("downloads", true) && source.sender.hasPermission(ADMIN)) {
+            return listOf("sync").filter { it.startsWith(args[1].lowercase()) }
+        }
+        if (args.size == 2 && args[0].equals("remote", true) && source.sender.hasPermission(ADMIN)) {
+            return com.eastcompany.eastsub.plugWiki.core.RemoteAdmin.ACTIONS.filter { it.startsWith(args[1].lowercase()) }
+        }
         if (args.size > 1) return emptyList()
         val prefix = args.firstOrNull().orEmpty().lowercase()
         val subs = buildList {
-            if (source.sender.hasPermission(EDIT)) addAll(listOf("edit", "image"))
-            if (source.sender.hasPermission(ADMIN)) addAll(listOf("status", "reload", "revert", "logout"))
+            if (source.sender.hasPermission(EDIT)) add("edit")
+            if (source.sender.hasPermission(ADMIN)) addAll(listOf("status", "downloads", "reload", "remote", "revert", "logout"))
         }
         return subs.filter { it.startsWith(prefix) }
     }

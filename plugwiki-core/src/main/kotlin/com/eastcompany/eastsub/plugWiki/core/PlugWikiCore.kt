@@ -9,7 +9,7 @@ import java.time.Instant
  * Wiki 本体。Paper / Velocity / 単体起動のどこからでも同じように使う。
  * プラットフォーム側は [start] / [stop] / [reconfigure] を呼ぶだけ。
  */
-class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
+class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
 
     @Volatile
     var config: WikiConfig = config
@@ -27,14 +27,15 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     /** ページの中身と編集記録を一緒に書き換えるための鍵 */
     private val writeLock = Any()
 
-    /**
-     * このサーバーのプラグインが書いたページ。中継サーバーから同じページが届いても、こちらを優先する。
-     * 覚えるのは起動している間だけ（プラグインを外して再起動すれば、また中継から書ける）。/plugwiki reload では消さない
-     */
-    private val localPluginPages: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** プラグインが書いたページとファイルを、どのサーバー（優先度）が書いたか */
+    @Volatile
+    private var owners = newOwners(config)
 
-    /** 中継の書き込みを見送ったことをログに出したページ（同じページで何度も出さない） */
-    private val loggedRelaySkips: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** このサーバーのプラグインとして書くときの名乗り */
+    internal val localWriter: Owners.Writer get() = Owners.Writer(config.serverId, config.priority, local = true)
+
+    /** 優先度の低いサーバーの書き込みを見送ったことをログに出したもの（同じもので何度も出さない） */
+    private val loggedSkips: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     @Volatile
     private var renderer = newRenderer(config)
@@ -45,8 +46,10 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     @Volatile
     private var inbox = newInbox(config)
 
+    @Volatile
+    private var downloads = newDownloads(config)
+
     /** URL から画像を取る（テストでは LAN のアドレスも許す） */
-    internal var imageFetcher = ImageFetcher(config.maxFileMb.toLong() * 1024 * 1024)
 
     private var server: WikiServer? = null
     private var menuSync: AtwikiMenuSync? = null
@@ -56,7 +59,7 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
 
     internal fun textures(): McTextures? = textures
 
-    /** リソースパックのアイテムの絵文字（設定にフォルダが無ければ null） */
+    /** リソースパックのアイテムの絵文字（プラグインが配っている zip から作る） */
     @Volatile
     private var packEmoji: ResourcePackEmoji? = null
 
@@ -67,22 +70,27 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         if (config.mcEmoji) {
             textures = McTextures(config.resolvedTexturesDir, config.minecraftVersion, log).also { it.start() }
         }
-        if (config.resourcePackDirs.isNotEmpty()) {
-            packEmoji = ResourcePackEmoji(config.resourcePackDirs, config.resolvedPackEmojiDir, log, { textures }, ::publishPackEmojiPage)
-                .also { it.start() }
-        }
+        packEmoji = ResourcePackEmoji({ downloads.list().mapNotNull { downloads.file(it.name) } }, config.resolvedPackEmojiDir, log, { textures }, ::publishPackEmojiPage)
+            .also { it.start() }
         if (store.isEmpty()) {
             DefaultPages.install(store)
             log.info("初期ページを {} に作成しました", store.root)
         }
+        publishGuides()
         publishCommandList()
         try {
             server = WikiServer(this).also { it.start() }
+            webFailed = false
             log.info("PlugWiki を起動しました: {}/", config.baseUrl)
         } catch (e: Exception) {
             server = null
-            log.error("Web サーバーを起動できませんでした（{}:{}）。ポートが使用中でないか確認してください", config.host, config.port, e)
+            webFailed = true
+            log.error("Web サーバーを起動できませんでした（{}:{}）。ポートが使用中でないか確認してください。" +
+                "ほかのサーバーが Wiki を置いているなら、このサーバーは mode: relay にします。それまで zip は配りません", config.host, config.port, e)
         }
+        github = newGitHub(config)?.also { it.start() }
+        unusedImages = UnusedImages({ files }, { store.list().asSequence().mapNotNull { store.read(it.path) } }, config.pagesDir, log)
+            .also { it.start() }
         if (config.atwikiMenuUrl.isNotBlank()) {
             menuSync = AtwikiMenuSync(config.atwikiMenuUrl, config.atwikiMenuIntervalMinutes, store, log).also { it.start() }
         }
@@ -90,6 +98,10 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
 
     @Synchronized
     fun stop() {
+        github?.stop()
+        github = null
+        unusedImages?.stop()
+        unusedImages = null
         menuSync?.stop()
         menuSync = null
         textures?.stop()
@@ -98,6 +110,7 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         packEmoji = null
         server?.stop()
         server = null
+        apps.shutdown()
     }
 
     /** 設定を読み直して Web サーバーを再起動する */
@@ -111,11 +124,20 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         renderer = newRenderer(newConfig)
         files = newFileStore(newConfig)
         inbox = newInbox(newConfig)
-        imageFetcher = ImageFetcher(newConfig.maxFileMb.toLong() * 1024 * 1024)
+        downloads = newDownloads(newConfig)
+        owners = newOwners(newConfig)
         start()
     }
 
     val isRunning: Boolean get() = server != null
+
+    /** 使われていない貼った画像の片付け（start で動かす） */
+    @Volatile
+    private var unusedImages: UnusedImages? = null
+
+    /** 独立サーバーとして動くときの管理（`/api/admin/...`）。Paper / Velocity の中では null */
+    @Volatile
+    var remoteAdmin: RemoteAdmin? = null
 
     // ---- PlugWikiApi ----
 
@@ -123,7 +145,27 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
 
     /** プラグインがデータから作るページ（送るたびに丸ごと置き換わる） */
     override fun putPage(path: String, markdown: String) {
-        write(path, markdown, Source.LIVE, null)
+        write(path, markdown, Source.LIVE, null, writer = localWriter)
+    }
+
+    /**
+     * 記法ガイドと開発者向けのページを、この版の内容にする（説明ページと同じ扱いで、人が Web で直していれば上書きしない）。
+     * 前の版は最初の起動で作るだけで記録を付けていなかったので、記録に人の編集があれば、人の編集として扱い直す
+     */
+    private fun publishGuides() {
+        for ((path, text) in DefaultPages.guides()) {
+            try {
+                val m = metas.get(path)
+                if (m != null && m.kind != Source.RESOURCE && m.humanEdit == null) {
+                    m.history.lastOrNull { it.source == Source.HUMAN }?.let { last ->
+                        metas.update(path) { it.copy(kind = Source.RESOURCE, humanEdit = PageMeta.HumanEdit(last.by ?: "不明", MergeMark.truncate(last.at))) }
+                    }
+                }
+                write(path, text, Source.RESOURCE, null)
+            } catch (e: Exception) {
+                log.warn("「{}」を最新にできませんでした", path, e)
+            }
+        }
     }
 
     /** 一覧ページを自動で作るページ（`commands`）の中身が変わったら、作り直す */
@@ -146,23 +188,29 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
 
     /** プラグインに同梱した説明ページ（人の編集があればそちらを優先） */
     override fun publishPage(path: String, markdown: String) {
-        write(path, markdown, Source.RESOURCE, null)
+        write(path, markdown, Source.RESOURCE, null, writer = localWriter)
     }
 
-    override fun deletePage(path: String): Boolean = deletePage(path, relay = false)
+    override fun deletePage(path: String): Boolean = deletePage(path, localWriter)
 
-    /** @param relay 中継サーバーのプラグインからの削除（このサーバーのプラグインが書いたページは消さない） */
-    internal fun deletePage(path: String, relay: Boolean): Boolean = PagePaths.normalize(path)?.let { p ->
-        if (relay && p in localPluginPages) return@let skipRelay(p)
-        if (!relay) localPluginPages.remove(p)
+    /**
+     * @param writer 消したプラグインのサーバー。優先度の高いサーバーが書いたページは消さない。
+     *   null は人（Web や管理のコマンド）で、いつでも消せる
+     */
+    internal fun deletePage(path: String, writer: Owners.Writer?): Boolean = PagePaths.normalize(path)?.let { p ->
+        val owner = writer?.let { owners.blocker(Owners.page(p), it) }
+        if (owner != null) return skipLower(p, owner, writer)
         synchronized(writeLock) { store.delete(p).also { if (it) { metas.remove(p); revisions.removeAll(p) } } }
-            .also { if (it) afterChange(p) }
+            .also { owners.release(Owners.page(p)); if (it) afterChange(p) }
     } ?: false
 
-    /** 中継から届いた書き込みを、このサーバーのプラグインを優先して見送る */
-    private fun skipRelay(path: String): Boolean {
-        if (loggedRelaySkips.add(path)) {
-            log.info("「{}」はこのサーバーのプラグインが書いているので、中継サーバーから届いた内容は反映しません", path)
+    /** 優先度の低いサーバーからの書き込みを見送る */
+    private fun skipLower(what: String, owner: Owners.Writer, writer: Owners.Writer): Boolean {
+        if (loggedSkips.add("$what|${writer.server}")) {
+            log.info(
+                "「{}」は優先度の高いサーバー {}（{}）のプラグインが書いているので、{}（{}）から届いた内容は反映しません",
+                what, owner.server, owner.priority, writer.server, writer.priority,
+            )
         }
         return false
     }
@@ -174,9 +222,26 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
 
     override fun pageUrl(path: String): String = config.baseUrl + PagePaths.urlPath(PagePaths.require(path))
 
-    override fun putFile(path: String, data: ByteArray) = files.write(path, data)
+    override fun putFile(path: String, data: ByteArray) {
+        putFile(path, data, localWriter)
+    }
 
-    override fun deleteFile(path: String): Boolean = files.delete(path)
+    override fun deleteFile(path: String): Boolean = deleteFile(path, localWriter)
+
+    /** @return 書いたか（優先度の高いサーバーが書いたファイルなら書かない）。[writer] が null なら人で、いつでも書ける */
+    internal fun putFile(path: String, data: ByteArray, writer: Owners.Writer?): Boolean {
+        val key = Owners.file(files.normalize(path) ?: path)
+        if (writer != null) owners.blocker(key, writer)?.let { return skipLower(path, it, writer) }
+        files.write(path, data)
+        if (writer != null) owners.claim(key, writer)
+        return true
+    }
+
+    internal fun deleteFile(path: String, writer: Owners.Writer?): Boolean {
+        val key = Owners.file(files.normalize(path) ?: path)
+        if (writer != null) owners.blocker(key, writer)?.let { return skipLower(path, it, writer) }
+        return files.delete(path).also { owners.release(key) }
+    }
 
     override fun listFiles(): List<String> = files.list().map { it.path }
 
@@ -184,6 +249,161 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         config.baseUrl + PagePaths.fileUrlPath(files.normalize(path) ?: throw IllegalArgumentException("不正なファイル名です: $path"))
 
     internal fun fileStore(): FileStore = files
+
+    // ---- 配布する zip ----
+
+    /** このプロセスの印（同じ server-id のサーバーが 2 つあるのを見つけるため。起動のたびに変わる） */
+    internal val instanceId: String = java.util.UUID.randomUUID().toString()
+
+    /**
+     * Web サーバーを起動しようとして失敗した（ポートが使用中など）。そのあいだは zip を配らない
+     * （URL を渡すと、同じポートで答えている別の Wiki に行って 404 になる）
+     */
+    @Volatile
+    internal var webFailed = false
+
+    private fun checkServing() =
+        check(!webFailed) { "PlugWiki の Web サーバーが起動していないので、zip を配れません（${config.host}:${config.port} が使用中など）" }
+
+    override fun putDownload(name: String, file: java.nio.file.Path): com.eastcompany.eastsub.plugWiki.api.DownloadInfo {
+        require(DownloadStore.validApiName(name)) { DownloadStore.NAME_RULE + ": " + name }
+        checkServing()
+        noteServer(config.serverId, instanceId)
+        val full = config.serverId + "/" + name
+        return java.nio.file.Files.newInputStream(file).use { info(downloads.put(full, it)) }.also { github?.changed(full); packEmoji?.refresh() }
+    }
+
+    /** HTTP で届いた zip を置く（中継モードのサーバーから。[fullName] は `サーバー ID/プラグイン名/ファイル名.zip`） */
+    internal fun putDownloadFrom(fullName: String, input: java.io.InputStream, instance: String?): com.eastcompany.eastsub.plugWiki.api.DownloadInfo {
+        require(DownloadStore.validName(fullName)) { DownloadStore.NAME_RULE + ": " + fullName }
+        if (instance != null) noteServer(fullName.substringBefore('/'), instance)
+        return info(downloads.put(fullName, input)).also { github?.changed(fullName); packEmoji?.refresh() }
+    }
+
+    override fun getDownload(name: String): com.eastcompany.eastsub.plugWiki.api.DownloadInfo? =
+        if (DownloadStore.validApiName(name) && !webFailed) downloads.get(config.serverId + "/" + name)?.let(::info) else null
+
+    override fun deleteDownload(name: String): Boolean =
+        DownloadStore.validApiName(name) && deleteDownloadFull(config.serverId + "/" + name)
+
+    override fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration): String? = downloadUrl(name, maxUses, validFor, null)
+
+    override fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration, player: java.util.UUID?): String? {
+        require(DownloadStore.validApiName(name)) { DownloadStore.NAME_RULE + ": " + name }
+        if (webFailed) return null
+        return signedDownloadUrl(config.serverId + "/" + name, maxUses, validFor, player)
+    }
+
+    /** 一時的な URL（[fullName] は `サーバー ID/プラグイン名/ファイル名.zip`） */
+    internal fun signedDownloadUrl(fullName: String, maxUses: Int, validFor: java.time.Duration, player: java.util.UUID? = null): String {
+        val path = downloads.get(fullName)?.let { DownloadStore.urlPath(fullName, it.sha1) } ?: (DownloadStore.PREFIX + fullName)
+        return DownloadToken.append(config.baseUrl + path, DownloadToken.create(config.apiKey, fullName, maxUses, validFor, player))
+    }
+
+    // ---- 落とされた知らせ ----
+
+    internal val downloadEvents = DownloadEvents()
+    private val downloadListeners = java.util.concurrent.CopyOnWriteArrayList<java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>>()
+    private val notifier: java.util.concurrent.ExecutorService by lazy {
+        java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "PlugWiki-download-events").apply { isDaemon = true } }
+    }
+
+    override fun addDownloadListener(listener: java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>) {
+        downloadListeners.addIfAbsent(listener)
+    }
+
+    override fun removeDownloadListener(listener: java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>) {
+        downloadListeners.remove(listener)
+    }
+
+    /** /dl/ でプレイヤーの URL から送り終えた（切れた）。このサーバーの zip なら、同じプロセスのプラグインにすぐ知らせる */
+    internal fun recordDownload(fullName: String, player: java.util.UUID, sha1: String, completed: Boolean, bytes: Long) {
+        val e = com.eastcompany.eastsub.plugWiki.api.DownloadEvent(
+            fullName.substringBefore('/'), fullName.substringAfter('/'), player, sha1, completed, bytes, java.time.Instant.now(),
+        )
+        downloadEvents.add(e)
+        if (e.server == config.serverId && downloadListeners.isNotEmpty()) {
+            notifier.execute {
+                for (l in downloadListeners) runCatching { l.accept(e) }.onFailure { log.warn("ダウンロードの知らせを受けたプラグインでエラー", it) }
+            }
+        }
+    }
+
+    /** `サーバー ID/プラグイン名/ファイル名.zip` で消す（中継モードのサーバーから） */
+    internal fun deleteDownloadFull(fullName: String): Boolean = downloads.delete(fullName).also { if (it) { github?.deleted(fullName); packEmoji?.refresh() } }
+
+    // ---- GitHub に上げて、そこから配る ----
+
+    @Volatile
+    private var github: GitHubMirror? = null
+
+    private fun newGitHub(c: WikiConfig): GitHubMirror? {
+        if (c.githubRepo.isBlank()) return null
+        if (!WikiConfig.GITHUB_REPO.matches(c.githubRepo)) {
+            log.error("github-repo「{}」は owner/name の形で書いてください。GitHub には上げません", c.githubRepo)
+            return null
+        }
+        if (c.githubToken.isBlank()) {
+            log.error("github-token がありません。GitHub には上げません")
+            return null
+        }
+        log.info("配る zip を GitHub（{} のリリース plugwiki-{}）にも上げて、そこから配ります", c.githubRepo, c.hostId)
+        return GitHubMirror(c.githubRepo, c.githubToken, c.hostId, c.githubKeep.coerceIn(1, 20), c.githubCheckHours.coerceIn(1, 24 * 7), { downloads }, log)
+    }
+
+    /** 今の版が GitHub にあれば、プレイヤーを送る先（数分だけ使える URL）。通信するので、メインスレッドでは呼ばない */
+    internal fun githubRedirect(fullName: String, sha1: String): String? = github?.redirectUrl(fullName, sha1)
+
+    /** どこから配っているか（GitHub を使っていなければ null） */
+    internal fun githubState(fullName: String, sha1: String): GitHubMirror.State? = github?.state(fullName, sha1)
+
+    /** `/plugwiki downloads sync`。GitHub を使っていなければ、そう返す */
+    internal fun githubSync(): List<String> {
+        val g = github ?: return listOf("GitHub には上げていません（config.yml の github-repo と github-token を書くと使えます）")
+        return try {
+            g.syncNow()
+        } catch (e: Exception) {
+            listOf("GitHub を確かめられませんでした: " + (g.lastError ?: (e.cause ?: e).toString()))
+        }
+    }
+
+    /** `/plugwiki downloads` の頭に出す、GitHub の状態の 1 行（使っていなければ null） */
+    internal fun githubSummary(): String? = github?.let { g ->
+        val time = java.time.format.DateTimeFormatter.ofPattern("MM/dd HH:mm").withZone(java.time.ZoneId.systemDefault())
+        "GitHub: ${config.githubRepo} のリリース ${g.tag}" + (g.lastCheck?.let { "（${time.format(it)} に確かめました）" } ?: "") +
+            (g.lastError?.let { " ⚠ $it" } ?: "")
+    }
+
+    override fun listDownloads(): List<com.eastcompany.eastsub.plugWiki.api.DownloadInfo> = downloads.list().map(::info)
+
+    internal fun downloadStore(): DownloadStore = downloads
+
+    private fun info(e: DownloadStore.Entry) = com.eastcompany.eastsub.plugWiki.api.DownloadInfo(
+        e.name.substringBefore('/'), e.name.substringAfter('/'),
+        config.baseUrl + DownloadStore.urlPath(e.name, e.sha1), e.sha1, e.size, e.updatedAt,
+    )
+
+    /** server-id → (今の印, 1 つ前の印)。印が前のものに戻ったら、同じ ID のサーバーが 2 つある（再起動なら戻らない） */
+    private val serverInstances = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String?>>()
+    private val warnedServers: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    internal fun noteServer(serverId: String, instance: String) {
+        val prev = serverInstances[serverId]
+        when {
+            prev == null -> serverInstances[serverId] = instance to null
+            prev.first == instance -> {}
+            prev.second == instance -> {
+                serverInstances[serverId] = instance to prev.first
+                if (warnedServers.add(serverId)) {
+                    log.warn("server-id が「{}」のサーバーが 2 つあるようです。配る zip が上書きし合うので、片方の config.yml の server-id を変えてください", serverId)
+                }
+            }
+            else -> serverInstances[serverId] = instance to prev.first
+        }
+    }
+
+    /** 同じ server-id のサーバーが 2 つあると分かった ID */
+    internal fun duplicateServerIds(): Set<String> = warnedServers.toSet()
 
     internal fun inbox(): ImageInbox = inbox
 
@@ -198,33 +418,18 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     data class ImageResult(val ok: Boolean, val message: String, val url: String? = null)
 
     /**
-     * ゲーム内の `/plugwiki image <名前> <URL>`。URL から画像を取って一時置き場に置く（通信するので、メインスレッドで呼ばない）。
-     * @param by 実行したプレイヤー（一時置き場のフォルダになる）
-     */
-    fun addImage(name: String, url: String, by: String): ImageResult {
-        if (ImageInbox.cleanName(name) == null) return ImageResult(false, "名前に使える文字がありません: $name")
-        return try {
-            val data = imageFetcher.fetch(url)
-            val e = inbox.add(data, by, name, url)
-            ImageResult(
-                true,
-                "一時置き場に「${e.name}」を入れました（${inbox.ttlHours} 時間で消えます）。" +
-                    "Wiki の編集画面で右クリック →「画像を貼る」から選べます",
-                config.baseUrl + e.url,
-            )
-        } catch (e: IllegalArgumentException) {
-            ImageResult(false, e.message ?: "画像を入れられませんでした")
-        }
-    }
-
-    /**
      * ゲーム内の `/plugwiki edit`（`/plugwiki image` も同じ）。開くとそのブラウザーで Web から編集できるようになるリンクを作る。
      * リンクは 1 回だけ使え、すぐ切れる
      */
-    fun issueEditLink(by: String): ImageResult = try {
-        val token = editAccess.issue(by)
+    fun issueEditLink(by: String, admin: Boolean = false, uuid: java.util.UUID? = null): ImageResult = try {
+        // Web サーバーが無いと、リンクは同じポートで答えている別の Wiki に行って「使えません」になる
+        check(!webFailed) {
+            "Wiki の Web サーバーが起動していないので、編集のリンクを出せません（${config.host}:${config.port} が使用中など）。管理者に知らせてください"
+        }
+        val token = editAccess.issue(by, admin, uuid)
         ImageResult(
             true,
+            (if (admin) "【管理者】" else "") +
             "このリンクを開くと、そのブラウザーで ${editAccess.sessionLabel}、Wiki を編集できます（保存するとすぐ反映され、$by の名前が残ります。画像も貼れます）" +
                 "。リンクは ${editAccess.tokenMinutes} 分以内に 1 回だけ使えます。人に渡さないでください",
             config.baseUrl + EditAccess.TOKEN_PREFIX + token,
@@ -246,7 +451,9 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     internal fun pasteImage(data: ByteArray, player: String, now: Instant = Instant.now()): ImageInbox.Entry {
         editAccess.countPaste(player, now)
         val id = java.util.UUID.randomUUID().toString().replace("-", "").take(8)
-        return inbox.add(data, player, "画像-$id", ImageInbox.PASTED, now, PASTE_LIFE)
+        // 名前に貼った人を入れる（画像-<プレイヤー>-<番号>）。使われなくなったら UnusedImages が 1 日で消す
+        val who = player.replace(Regex("[^A-Za-z0-9_.-]"), "_").take(32).ifEmpty { "someone" }
+        return inbox.add(data, player, "${UnusedImages.PREFIX}$who-$id", ImageInbox.PASTED, now, PASTE_LIFE)
     }
 
     /** 貼った画像を保存せずに置いておける時間（書くのに時間がかかっても消えないよう、長めにする） */
@@ -284,7 +491,7 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     // ---- 編集記録 ----
 
     /** 書き込んだか、人の編集を優先して書き込まなかったか */
-    enum class WriteResult { WRITTEN, UNCHANGED, KEPT_HUMAN_EDIT, KEPT_LOCAL_PLUGIN }
+    enum class WriteResult { WRITTEN, UNCHANGED, KEPT_HUMAN_EDIT, KEPT_OTHER_SERVER }
 
     /**
      * ページを書き込み、誰が書いたかを記録する。
@@ -293,22 +500,24 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
      *   人の編集と同じ中身が届いたら「取り込まれた」とみなし、また普通に更新する
      * - HUMAN: 書き込み、プラグインの説明ページなら人の編集として記録する
      *
-     * @param relay 中継サーバーのプラグインから届いた書き込み。このサーバーのプラグインが書いたページなら書き込まない
+     * @param writer 書いたプラグインのサーバー（null は Wiki 自身や人）。優先度の高いサーバーが書いたページなら書き込まない
      */
     internal fun write(
-        path: String, text: String, source: Source, by: String?, now: Instant = Instant.now(), relay: Boolean = false,
+        path: String, text: String, source: Source, by: String?, now: Instant = Instant.now(),
         /** 人の書き込みの、編集記録に残す説明（null なら「作成」「編集」） */
         note: String? = null,
+        writer: Owners.Writer? = null,
     ): WriteResult {
         val p = PagePaths.require(path)
-        if (source != Source.HUMAN) {
-            if (relay && p in localPluginPages) {
-                skipRelay(p)
-                return WriteResult.KEPT_LOCAL_PLUGIN
+        val w = writer?.takeIf { source != Source.HUMAN }
+        if (w != null) {
+            owners.blocker(Owners.page(p), w)?.let {
+                skipLower(p, it, w)
+                return WriteResult.KEPT_OTHER_SERVER
             }
-            if (!relay) localPluginPages += p
         }
         return writeNow(p, text, source, by, now, note).also {
+            if (w != null) owners.claim(Owners.page(p), w)
             if (it == WriteResult.WRITTEN) {
                 // 編集記録から外れた（古くなった）版のファイルを消す
                 revisions.prune(p, metas.get(p)?.history?.mapNotNull { e -> e.rev }?.toSet().orEmpty())
@@ -419,6 +628,23 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         }.toList().sortedBy { it.first }
 
     /** Web で編集できないときは、その理由 */
+    /** Web のこの許可の人が管理者か（リンクを出したときの plugwiki.admin か、設定の admins） */
+    fun isAdmin(session: EditAccess.Session?): Boolean =
+        session != null && (session.admin || config.admins.any { it.equals(session.player, ignoreCase = true) })
+
+    /** 画面（/app/）に渡す、見ている人 */
+    fun viewer(session: EditAccess.Session): com.eastcompany.eastsub.plugWiki.api.Viewer =
+        com.eastcompany.eastsub.plugWiki.api.Viewer(session.player, session.uuid, isAdmin(session))
+
+    // ---- プラグインの画面（/app/<名前>/） ----
+
+    /** この Wiki の画面（同じプロセスのプラグインと、中継のサーバーからつないできたもの） */
+    val apps = AppHub(log)
+
+    override fun registerApp(name: String, app: com.eastcompany.eastsub.plugWiki.api.WikiApp) = apps.register(name, app)
+    override fun unregisterApp(name: String) = apps.unregister(name)
+    override fun appUrl(name: String): String = config.baseUrl + AppProtocol.PREFIX + name + "/"
+
     internal fun notEditableReason(path: String): String? = when {
         PagePaths.isSpecial(path) -> "「_」で始まる特別なページは、Web からは編集できません"
         metas.get(path)?.kind == Source.LIVE -> "このページはプラグインがゲーム内のデータから自動で作っているので、編集しても次の更新で消えます"
@@ -504,7 +730,7 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         var done = 0
         for ((p, text, pluginVersion) in plans) {
             if (text == null) {
-                if (deletePage(p, relay = false)) done++
+                if (deletePage(p, writer = null)) done++
             } else {
                 write(p, text, Source.HUMAN, by, now, note = "$name さんの編集をまとめて戻した")
                 // プラグインの説明ページがプラグインの版に戻ったなら、「人の編集あり」の印は外す
@@ -615,9 +841,23 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
 
     internal fun pageExists(path: String): Boolean = store.find(path) != null
 
-    /** 編集画面のプレビュー用。[path] があれば、その場所から見た `#part` の部品も入れる */
-    internal fun renderText(text: String, path: String? = null): MarkdownRenderer.Rendered =
-        renderer.render(Parts.expand(text, path) { store.read(it) }, takeTitle = true)
+    /**
+     * 編集画面のプレビュー用。[path] があれば、その場所から見た `#part` の部品も入れる。
+     * [lineMarks] なら、かたまりに元の本文の行の印（data-line）を付ける（カーソルのある所をプレビューで追いかける）
+     */
+    internal fun renderText(text: String, path: String? = null, lineMarks: Boolean = false): MarkdownRenderer.Rendered {
+        val (expanded, origin) = Parts.expandWithLines(text, path) { store.read(it) }
+        return renderer.render(expanded, takeTitle = true, lineOrigin = if (lineMarks) origin else null)
+    }
+
+    /** ページを描く処理を流す先。同時に [WikiConfig.maxConcurrentRenders] 個までしか動かさない（待つ間はスレッドを塞がない） */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val renderDispatcher: kotlinx.coroutines.CoroutineDispatcher =
+        config.maxConcurrentRenders.takeIf { it > 0 }?.let { kotlinx.coroutines.Dispatchers.Default.limitedParallelism(it) }
+            ?: kotlinx.coroutines.Dispatchers.Default
+
+    /** 重い描画は、これを通して動かす（アクセスが集中しても CPU を使い切らない） */
+    internal suspend fun <T> rendering(block: () -> T): T = kotlinx.coroutines.withContext(renderDispatcher) { block() }
 
     internal fun renderPage(path: String): RenderedPage? {
         val text = store.read(path) ?: return null
@@ -702,6 +942,10 @@ class PlugWikiCore(config: WikiConfig, private val log: Logger) : PlugWikiApi {
 
     private fun newFileStore(c: WikiConfig) = FileStore(c.resolvedFilesDir, c.maxFileMb.toLong() * 1024 * 1024)
 
+    private fun newOwners(c: WikiConfig) = Owners(c.pagesDir.toAbsolutePath().normalize().resolveSibling("owners.json"))
+
+    private fun newDownloads(c: WikiConfig) = DownloadStore(c.resolvedDownloadsDir, c.maxDownloadMb.toLong() * 1024 * 1024)
+
     private fun newInbox(c: WikiConfig) = ImageInbox(c.resolvedInboxDir, c.maxFileMb.toLong() * 1024 * 1024)
 
     private fun newRenderer(c: WikiConfig) =
@@ -717,7 +961,7 @@ private val GITHUB_ONLY = Regex("""<!-- github-only -->[\s\S]*?<!-- /github-only
 internal fun packEmojiPage(names: List<String>, failed: List<String>, packs: List<String>): String = buildString {
     appendLine("# ${PagePaths.PACK_EMOJI}")
     appendLine()
-    appendLine("このページは、サーバーのリソースパックから PlugWiki が自動で作っています（リソースパックが変わると作り直すので、編集はできません）。")
+    appendLine("このページは、プラグインが配っているリソースパック（zip）から PlugWiki が自動で作っています（zip が変わると作り直すので、編集はできません）。")
     appendLine()
     appendLine("本文に `:名前空間.ID:` と書くと、そのアイテムの絵文字になります" +
         (names.firstOrNull()?.let { "（例: `:$it:` → :$it:）" } ?: "") + "。[絵文字一覧](/emoji) ではクリックで名前をコピーできます。")

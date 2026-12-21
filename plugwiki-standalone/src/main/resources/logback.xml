@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PlugWiki 独立サーバーのログ。
+  - 画面（コンソール）と、起動したフォルダーの logs/latest.log の両方に書く
+  - 日が変わるか 20MB を超えると logs/2026-12-21-1.log.gz のようにまとめて縮め、30 日分（合わせて 1GB まで）残す
+  - 置き場所は -Dplugwiki.logs=フォルダー で変えられる。設定を丸ごと替えるなら -Dlogback.configurationFile=ファイル
+-->
+<configuration>
+    <property name="LOGS" value="${plugwiki.logs:-logs}"/>
+
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <!-- 画面の文字コードに合わせる（Windows のコンソールで日本語が化けないように） -->
+            <charset>${stdout.encoding:-UTF-8}</charset>
+            <pattern>[%d{HH:mm:ss} %level] [%logger{0}] %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${LOGS}/latest.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${LOGS}/%d{yyyy-MM-dd}-%i.log.gz</fileNamePattern>
+            <maxFileSize>20MB</maxFileSize>
+            <maxHistory>30</maxHistory>
+            <totalSizeCap>1GB</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+            <charset>UTF-8</charset>
+            <pattern>[%d{yyyy-MM-dd HH:mm:ss} %level] [%thread/%logger{0}] %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+        <appender-ref ref="FILE"/>
+    </root>
+</configuration>

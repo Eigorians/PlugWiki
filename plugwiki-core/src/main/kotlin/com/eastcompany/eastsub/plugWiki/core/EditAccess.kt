@@ -27,6 +27,9 @@ import kotlin.io.path.writeText
  * 2. リンクを開くと [redeem] がトークンを使い切り、そのブラウザーに許可（クッキー）を渡す
  * 3. 許可があるあいだ（[sessionTtl]）、編集画面で保存すると、そのプレイヤーの名前でそのままページに反映される。画像も貼れる
  *
+ * リンクを出すサーバーが、その人が管理者（`plugwiki.admin`）かどうかも一緒に渡す。単体で動く Wiki はゲームの権限を
+ * 知らないので、これで管理者を見分ける。権限を外された人は、次にリンクを出したときから管理者ではなくなる。
+ *
  * トークンは推測できない長さで、1 回だけ・[tokenTtl] で切れ、メモリにだけ置く。
  * 許可は [file] に保存して、再起動しても続く。ファイルには許可の値のハッシュだけを書く（ファイルを見られても、なりすましには使えない）。
  */
@@ -37,10 +40,16 @@ class EditAccess(
     /** 1 人が 1 時間に貼れる枚数（極端な貼りすぎだけ止める） */
     private val maxPastesPerHour: Int = 60,
 ) {
-    data class Session(val player: String, val expiresAt: Instant)
+    /**
+     * @param admin リンクを出したときに、その人が管理者（plugwiki.admin）だったか
+     * @param uuid その人のマイクラの UUID（古い中継のサーバーが出したリンクでは null）
+     */
+    data class Session(val player: String, val expiresAt: Instant, val admin: Boolean = false, val uuid: java.util.UUID? = null)
+
+    private data class Token(val player: String, val admin: Boolean, val uuid: java.util.UUID?, val expiresAt: Instant)
 
     private val random = SecureRandom()
-    private val tokens = HashMap<String, Pair<String, Instant>>()
+    private val tokens = HashMap<String, Token>()
     /** 許可の値のハッシュ → 許可 */
     private val sessions = HashMap<String, Session>()
     private val pastes = HashMap<String, ArrayDeque<Instant>>()
@@ -50,20 +59,20 @@ class EditAccess(
     }
 
     @Synchronized
-    fun issue(player: String, now: Instant = Instant.now()): String {
+    fun issue(player: String, admin: Boolean = false, uuid: java.util.UUID? = null, now: Instant = Instant.now()): String {
         expire(now)
         // 同じ人が何度も実行したら、前のリンクは使えなくする
-        tokens.values.removeIf { it.first == player }
+        tokens.values.removeIf { it.player == player }
         check(tokens.size < 1000) { "リンクを作りすぎです。しばらくしてからもう一度試してください" }
-        return newId().also { tokens[it] = player to now.plus(tokenTtl) }
+        return newId().also { tokens[it] = Token(player, admin, uuid, now.plus(tokenTtl)) }
     }
 
     /** トークンを使い切り、許可の値（クッキーに入れる）と許可を返す（無効・期限切れなら null） */
     @Synchronized
     fun redeem(token: String, now: Instant = Instant.now()): Pair<String, Session>? {
         expire(now)
-        val (player, _) = tokens.remove(token) ?: return null
-        val s = Session(player, now.plus(sessionTtl))
+        val t = tokens.remove(token) ?: return null
+        val s = Session(t.player, now.plus(sessionTtl), t.admin, t.uuid)
         val id = newId()
         sessions[hash(id)] = s
         save()
@@ -89,7 +98,7 @@ class EditAccess(
     fun revokePlayer(player: String): Int {
         val before = sessions.size
         sessions.values.removeIf { it.player.equals(player.trim(), ignoreCase = true) }
-        tokens.values.removeIf { it.first.equals(player.trim(), ignoreCase = true) }
+        tokens.values.removeIf { it.player.equals(player.trim(), ignoreCase = true) }
         return (before - sessions.size).also { if (it > 0) save() }
     }
 
@@ -109,7 +118,7 @@ class EditAccess(
         get() = if (sessionTtl.toHours() >= 24 && sessionTtl.toHours() % 24 == 0L) "${sessionTtl.toDays()} 日" else "${sessionTtl.toHours()} 時間"
 
     private fun expire(now: Instant) {
-        tokens.values.removeIf { it.second <= now }
+        tokens.values.removeIf { it.expiresAt <= now }
         if (sessions.values.removeIf { it.expiresAt <= now }) save()
     }
 
@@ -129,7 +138,12 @@ class EditAccess(
             val now = Instant.now()
             Json.parseToJsonElement(f.readText()).jsonObject["sessions"]!!.jsonArray.forEach { e ->
                 val o = e.jsonObject
-                val s = Session(o["player"]!!.jsonPrimitive.content, Instant.parse(o["expiresAt"]!!.jsonPrimitive.content))
+                val s = Session(
+                    o["player"]!!.jsonPrimitive.content,
+                    Instant.parse(o["expiresAt"]!!.jsonPrimitive.content),
+                    o["admin"]?.jsonPrimitive?.content == "true",
+                    o["uuid"]?.jsonPrimitive?.content?.let { runCatching { java.util.UUID.fromString(it) }.getOrNull() },
+                )
                 if (s.expiresAt > now) sessions[o["hash"]!!.jsonPrimitive.content] = s
             }
         }
@@ -144,6 +158,8 @@ class EditAccess(
                         put("hash", h)
                         put("player", s.player)
                         put("expiresAt", s.expiresAt.toString())
+                        if (s.admin) put("admin", true)
+                        s.uuid?.let { put("uuid", it.toString()) }
                     }
                 }
             })

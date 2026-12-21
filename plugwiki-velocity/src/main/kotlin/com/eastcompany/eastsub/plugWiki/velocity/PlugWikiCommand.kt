@@ -11,11 +11,11 @@ import net.kyori.adventure.text.format.TextDecoration
  * /vwiki          … Wiki の URL を表示（誰でも）
  * /vwiki status   … 起動状態とページ数（plugwiki.admin）
  * /vwiki reload   … config.yml を読み直して再起動（plugwiki.admin）
+ * /vwiki remote <status|reload|restart|update|rollback> … メインの Wiki が独立サーバーなら、状態を見る・読み直す・起動し直す・最新のリリースに替える・1 つ前に戻す（plugwiki.admin）
  * /vwiki edit   … Web で編集できるようにするリンクを出す。開いたブラウザーで、保存がそのまま自分の名前で反映される（plugwiki.edit）
  * /vwiki revert <プレイヤー> [時間] [confirm] … その人が Web で書いた編集をまとめて戻す（plugwiki.admin。confirm なしは確認だけ）
  * /vwiki logout <プレイヤー> … その人の Web で編集する許可を全部やめる（plugwiki.admin）
  * /vwiki image  … /vwiki edit と同じ
- * /vwiki image <名前> <URL> … URL の画像を一時置き場に入れる（plugwiki.edit）
  */
 class PlugWikiCommand(private val plugin: PlugWikiVelocity) : SimpleCommand {
 
@@ -37,6 +37,28 @@ class PlugWikiCommand(private val plugin: PlugWikiVelocity) : SimpleCommand {
             "status" -> {
                 if (!sender.hasPermission(ADMIN)) return sender.sendMessage(NO_PERMISSION)
                 sender.sendMessage(Component.text("PlugWiki: " + plugin.wiki.statusLine(), NamedTextColor.GREEN))
+            }
+
+            "downloads" -> {
+                if (!sender.hasPermission(ADMIN)) return sender.sendMessage(NO_PERMISSION)
+                val sync = args.getOrNull(1).equals("sync", true)
+                if (sync) sender.sendMessage(Component.text("GitHub を確かめています…", NamedTextColor.GRAY))
+                plugin.downloadReport(sync) { lines ->
+                    lines.forEachIndexed { i, l ->
+                        var msg = Component.text(l.text, if (!l.ok) NamedTextColor.RED else if (i == 0) NamedTextColor.GREEN else NamedTextColor.GRAY)
+                        l.url?.let { u -> msg = msg.append(Component.text(" [ダウンロード]", NamedTextColor.AQUA).clickEvent(ClickEvent.openUrl(u))) }
+                        sender.sendMessage(msg)
+                    }
+                }
+            }
+
+            "remote" -> {
+                if (!sender.hasPermission(ADMIN)) return sender.sendMessage(NO_PERMISSION)
+                val action = args.getOrNull(1)?.lowercase().orEmpty().ifEmpty { "status" }
+                if (action != "status") sender.sendMessage(Component.text("メインの Wiki に頼んでいます…", NamedTextColor.GRAY))
+                plugin.remoteReport(action) { lines ->
+                    lines.forEach { l -> sender.sendMessage(Component.text(l.text, if (l.ok) NamedTextColor.GRAY else NamedTextColor.RED)) }
+                }
             }
 
             "reload" -> {
@@ -95,24 +117,12 @@ class PlugWikiCommand(private val plugin: PlugWikiVelocity) : SimpleCommand {
 
             "image" -> {
                 if (sender.getPermissionValue(EDIT) == com.velocitypowered.api.permission.Tristate.FALSE) return sender.sendMessage(NO_PERMISSION)
-                if (args.size == 1) return issueEditLink(sender)
-                val imageName = args.getOrNull(1)
-                val url = args.getOrNull(2)
-                if (imageName == null || url == null || args.size > 3) return sender.sendMessage(
-                    Component.text("使い方: /vwiki image <名前> <URL>（URL は imgur などの画像の直リンク）。編集画面へのコピー＆ペーストは /vwiki edit のリンクを開くとできます", NamedTextColor.RED),
-                )
-                val name = (sender as? com.velocitypowered.api.proxy.Player)?.username ?: "CONSOLE"
-                sender.sendMessage(Component.text("画像を取得しています…", NamedTextColor.GRAY))
-                plugin.addImage(imageName, url, name) { r ->
-                    var msg = Component.text(r.message, if (r.ok) NamedTextColor.GREEN else NamedTextColor.RED)
-                    r.url?.let { u ->
-                        msg = msg.append(Component.text(" [見る]", NamedTextColor.AQUA).clickEvent(ClickEvent.openUrl(u)))
-                    }
-                    sender.sendMessage(msg)
-                }
+                // 画像は Web の編集画面で上げる。/vwiki image は /vwiki edit と同じ
+                if (args.size > 1) sender.sendMessage(Component.text("ゲームから画像を入れるのはやめました。リンクを開いた編集画面で、画像をドラッグするか貼り付け（Ctrl+V）、または右クリック →「🖼 画像を貼る」でファイルを選んでください", NamedTextColor.YELLOW))
+                return issueEditLink(sender)
             }
 
-            else -> sender.sendMessage(Component.text("使い方: /vwiki [edit|image <名前> <URL>|status|reload|revert <プレイヤー>|logout <プレイヤー>]", NamedTextColor.RED))
+            else -> sender.sendMessage(Component.text("使い方: /vwiki [edit|status|downloads [sync]|reload|remote <status|reload|restart|update|rollback>|revert <プレイヤー>|logout <プレイヤー>]", NamedTextColor.RED))
         }
     }
 
@@ -120,7 +130,7 @@ class PlugWikiCommand(private val plugin: PlugWikiVelocity) : SimpleCommand {
     private fun issueEditLink(sender: com.velocitypowered.api.command.CommandSource) {
         val player = sender as? com.velocitypowered.api.proxy.Player
             ?: return sender.sendMessage(Component.text("ゲーム内のプレイヤーだけが使えます", NamedTextColor.RED))
-        plugin.issueEditLink(player.username) { r ->
+        plugin.issueEditLink(player.username, player.hasPermission(ADMIN), player.uniqueId) { r ->
             var msg = Component.text(r.message, if (r.ok) NamedTextColor.GREEN else NamedTextColor.RED)
             r.url?.let { u ->
                 msg = msg.append(
@@ -135,13 +145,19 @@ class PlugWikiCommand(private val plugin: PlugWikiVelocity) : SimpleCommand {
 
     override fun suggest(invocation: SimpleCommand.Invocation): List<String> {
         val args = invocation.arguments()
+        if (args.size == 2 && args[0].equals("downloads", true) && invocation.source().hasPermission(ADMIN)) {
+            return listOf("sync").filter { it.startsWith(args[1].lowercase()) }
+        }
+        if (args.size == 2 && args[0].equals("remote", true) && invocation.source().hasPermission(ADMIN)) {
+            return com.eastcompany.eastsub.plugWiki.core.RemoteAdmin.ACTIONS.filter { it.startsWith(args[1].lowercase()) }
+        }
         if (args.size > 1) return emptyList()
         val prefix = args.firstOrNull().orEmpty().lowercase()
         val src = invocation.source()
         val subs = buildList {
-            if (src.hasPermission(ADMIN)) addAll(listOf("status", "reload", "revert", "logout"))
+            if (src.hasPermission(ADMIN)) addAll(listOf("status", "downloads", "reload", "remote", "revert", "logout"))
             // Velocity には default: true の仕組みが無いので、権限の設定が無い人（UNDEFINED）も使える
-            if (src.getPermissionValue(EDIT) != com.velocitypowered.api.permission.Tristate.FALSE) addAll(listOf("edit", "image"))
+            if (src.getPermissionValue(EDIT) != com.velocitypowered.api.permission.Tristate.FALSE) add("edit")
         }
         return subs.filter { it.startsWith(prefix) }
     }

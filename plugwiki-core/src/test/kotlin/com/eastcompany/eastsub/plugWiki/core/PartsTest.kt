@@ -1,5 +1,7 @@
 package com.eastcompany.eastsub.plugWiki.core
 
+import io.ktor.http.HttpHeaders
+import io.ktor.client.request.header
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.server.testing.testApplication
@@ -143,6 +145,6 @@ class PartsTest {
         assertContains(list, "#part(S/余り)")
         assertFalse(list.contains(">S/_parts/表<"))
         // 編集画面のプレビューは、ページの場所から部品を探す
-        assertContains(client.get("/edit/S").bodyAsText(), "data-path=\"S\"")
+        assertContains(client.get("/edit/S") { header(HttpHeaders.Cookie, w.sessionCookie()) }.bodyAsText(), "data-path=\"S\"")
     }
 }
