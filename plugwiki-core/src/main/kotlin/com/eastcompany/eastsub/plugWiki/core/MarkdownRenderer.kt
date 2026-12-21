@@ -604,18 +604,22 @@ private class PartRenderer(private val context: HtmlNodeRendererContext) : NodeR
 }
 
 /**
- * プラグインの画面（`#app(名前)`、`#app(名前/下のパス)`、`#app(名前, 高さ)`）。
+ * プラグインの画面（`#app(名前)`、`#app(名前/下のパス)`、`#app(名前, 高さ)`、`#app(名前, 高さ, wide)`）。
  * /app/<名前>/ を、Wiki から切り離した枠（sandbox の iframe）で埋め込む。
+ * [wide] なら、そのページでは左の記事メニューなどを出さず、画面を横いっぱいに使う
  */
-class AppBlock(val name: String, val path: String, val height: Int) : CustomBlock() {
+class AppBlock(val name: String, val path: String, val height: Int, val wide: Boolean = false) : CustomBlock() {
     val src: String get() = AppProtocol.PREFIX + name + "/" + path.split('/').filter { it.isNotEmpty() }
         .joinToString("/") { java.net.URLEncoder.encode(it, Charsets.UTF_8).replace("+", "%20") }
 
     companion object {
-        private val MARKER = Regex("""#app\(\s*([A-Za-z0-9_-]{1,32})(/[^,()]*)?\s*(?:,\s*(\d{2,4})\s*)?\)""")
+        private val MARKER = Regex("""#app\(\s*([A-Za-z0-9_-]{1,32})(/[^,()]*)?\s*(?:,\s*(\d{2,4})\s*)?(?:,\s*(wide)\s*)?\)""")
 
         fun parse(text: String): AppBlock? = MARKER.matchEntire(text)?.let { m ->
-            AppBlock(m.groupValues[1], m.groupValues[2].trim().trim('/'), (m.groupValues[3].toIntOrNull() ?: 480).coerceIn(60, 3000))
+            AppBlock(
+                m.groupValues[1], m.groupValues[2].trim().trim('/'), (m.groupValues[3].toIntOrNull() ?: 480).coerceIn(60, 3000),
+                wide = m.groupValues[4].isNotEmpty(),
+            )
         }
     }
 }
@@ -628,7 +632,7 @@ private class AppRenderer(private val context: HtmlNodeRendererContext) : NodeRe
     override fun render(node: Node) {
         val app = node as AppBlock
         html.line()
-        html.tag("div", context.extendAttributes(app, "div", mapOf("class" to "wiki-app", "data-app" to app.name)))
+        html.tag("div", context.extendAttributes(app, "div", mapOf("class" to if (app.wide) "wiki-app wide" else "wiki-app", "data-app" to app.name)))
         html.tag("iframe", mapOf(
             "src" to app.src,
             "title" to app.name,

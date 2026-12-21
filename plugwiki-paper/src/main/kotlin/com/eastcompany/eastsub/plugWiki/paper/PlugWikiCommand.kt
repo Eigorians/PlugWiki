@@ -24,7 +24,7 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
         val sender = source.sender
         when (args.firstOrNull()?.lowercase()) {
             null -> {
-                val url = plugin.wiki.publicBaseUrl + "/"
+                val url = plugin.wiki.urlFor(plugin.wiki.publicBaseUrl + "/", (sender as? org.bukkit.entity.Player)?.uniqueId)
                 sender.sendMessage(
                     Component.text("Wiki: ", NamedTextColor.GRAY).append(
                         Component.text(url, NamedTextColor.AQUA)
@@ -46,7 +46,7 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
                 plugin.downloadReport(sync) { lines ->
                     lines.forEachIndexed { i, l ->
                         var msg = Component.text(l.text, if (!l.ok) NamedTextColor.RED else if (i == 0) NamedTextColor.GREEN else NamedTextColor.GRAY)
-                        l.url?.let { u -> msg = msg.append(Component.text(" [ダウンロード]", NamedTextColor.AQUA).clickEvent(ClickEvent.openUrl(u))) }
+                        l.url?.let { plugin.wiki.urlFor(it, (sender as? org.bukkit.entity.Player)?.uniqueId) }?.let { u -> msg = msg.append(Component.text(" [ダウンロード]", NamedTextColor.AQUA).clickEvent(ClickEvent.openUrl(u))) }
                         sender.sendMessage(msg)
                     }
                 }
@@ -130,7 +130,7 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
         if (sender !is org.bukkit.entity.Player) return sender.sendMessage(Component.text("ゲーム内のプレイヤーだけが使えます", NamedTextColor.RED))
         plugin.issueEditLink(sender.name, sender.hasPermission(ADMIN), sender.uniqueId) { r ->
             var msg = Component.text(r.message, if (r.ok) NamedTextColor.GREEN else NamedTextColor.RED)
-            r.url?.let { u ->
+            r.url?.let { plugin.wiki.urlFor(it, sender.uniqueId) }?.let { u ->
                 msg = msg.append(
                     Component.text(" [ここを開く]", NamedTextColor.AQUA).decorate(TextDecoration.UNDERLINED)
                         .clickEvent(ClickEvent.openUrl(u)),

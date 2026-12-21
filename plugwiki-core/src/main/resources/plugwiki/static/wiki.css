@@ -46,6 +46,23 @@ a:hover { text-decoration: underline; }
   color: #fff;
 }
 #headbar .headbar-menu a:hover { background: rgba(255, 255, 255, .1); text-decoration: none; }
+#headbar .headbar-user { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+#headbar .headbar-user a { display: flex; align-items: center; height: 34px; padding: 0 8px; color: #fff; }
+#headbar .headbar-user a:hover { background: rgba(255, 255, 255, .1); text-decoration: none; }
+#headbar .headbar-name { font-weight: 700; }
+#headbar .headbar-logout { margin: 0; }
+#headbar .headbar-logout button {
+  height: 22px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, .5);
+  border-radius: 3px;
+  background: transparent;
+  color: #fff;
+  font-size: 12px;
+  cursor: pointer;
+}
+#headbar .headbar-logout button:hover { background: rgba(255, 255, 255, .15); }
+.new-page-name { width: min(420px, 70%); padding: 4px 6px; font-size: 14px; }
 
 /* ---- サイト名ヘッダー ---- */
 #site-header {
@@ -509,4 +526,6 @@ a.ai-button::before { content: "🤖 "; }
 
 /* プラグインの画面（#app）。Wiki から切り離した枠で出す */
 .wiki-app { margin: 12px 0; }
+/* #app(名前, 高さ, wide) のあるページは、左の記事メニューなどを出さず横いっぱいに使う */
+body:has(.wiki-app.wide) #left-column { display: none; }
 .wiki-app iframe { display: block; width: 100%; border: 1px solid var(--border, #ddd); border-radius: 6px; background: #fff; }

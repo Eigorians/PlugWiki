@@ -38,6 +38,7 @@ class PlugWikiVelocity @Inject constructor(
     fun onInitialize(event: ProxyInitializeEvent) {
         saveDefaultConfig()
         wiki = PlugWikiNode(loadWikiConfig(), logger)
+        wiki.isLocalPlayer = { id -> PlugWikiNode.isLocalAddress(proxy.getPlayer(id).orElse(null)?.remoteAddress?.address) }
         withPluginClassLoader { wiki.start() }
 
         val commands = proxy.commandManager
@@ -192,6 +193,7 @@ class PlugWikiVelocity @Inject constructor(
             port = int("port", 8080),
             title = str("title", "PlugWiki"),
             publicUrl = str("public-url"),
+            localUrl = str("local-url"),
             allowHtml = bool("allow-html", false),
             recentCount = int("recent-count", 10),
             atwikiMenuUrl = str("atwiki-menu-url"),

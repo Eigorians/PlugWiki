@@ -269,7 +269,7 @@ wiki.registerApp("minkai", object : WikiApp {
 // onDisable で wiki.unregisterApp("minkai")
 ```
 
-- **URL**：`<Wiki の URL>/app/minkai/` に出ます。Wiki のページに `#app(minkai)` と書くと、そこに埋め込めます（`#app(minkai/下のパス, 高さ)` も）。
+- **URL**：`<Wiki の URL>/app/minkai/` に出ます。Wiki のページに `#app(minkai)` と書くと、そこに埋め込めます（`#app(minkai/下のパス, 高さ)` も）。最後に `, wide` を付けると（`#app(minkai, 820, wide)`）、そのページでは左の記事メニューなどを出さず、画面を横いっぱいに使います。
 - **ポート**：中継モードの Paper でも、Paper の方からメインの Wiki へ WebSocket でつなぐので、ポートを開ける必要はありません。Wiki は今のポート（8080 など）だけで答えます。Paper が止まっているあいだは「サーバーにつながっていません」と出ます。
 - **見ている人**：`request.viewer` / `socket.viewer` に、名前・UUID・管理者か（`plugwiki.admin`。「Web での管理者」）が入ります。ゲームの `/wiki edit` のリンクを開いたブラウザーだけで、それ以外は `null` です。何を見せるか、誰に入力させるかは、プラグインが決めます。
 - **画面の中の URL は相対パスで書く**（`api/save`、`./style.css`、`new WebSocket("live")`）。最初に開いたとき、Wiki が URL を `/app/minkai/@<印>/` に移し、その印で見ている人を見分けます。`/app/minkai/...` のように `/` で始めると、印が外れて `viewer` が `null` になります。
@@ -443,4 +443,5 @@ Velocity 版では、バックエンドの Paper 版と区別するために `/v
 
 - ポート 8080 を外部に開けるか、nginx や Cloudflare Tunnel を前に置いて HTTPS にしてください
 - 外から見た URL を `public-url` に設定すると、`/plugwiki` や API が返すリンクがその URL になります
+- **家の中から入る人には `local-url`**：家庭用ルーターは、家の中から自分の外向きの URL（`public-url`）に入れないことが多く、サーバー主などがリソースパックを落とせなかったり、Wiki のリンクを開けなかったりします。Paper／Velocity の config.yml に `local-url: "http://192.168.1.10:8080"`（家の中から見た Wiki の住所）を書くと、接続元が家の中（127.x・192.168.x・10.x など）のプレイヤーにだけ、リソースパック（`downloadUrl` にプレイヤーを渡したもの）と `/wiki`・`/wiki edit` のリンクをこちらで渡します。Velocity を通すなら、転送（forwarding）でプレイヤーの住所が Paper に届いている必要があります
 - `api-key` は他人に教えないでください

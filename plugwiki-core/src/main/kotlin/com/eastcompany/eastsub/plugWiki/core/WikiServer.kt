@@ -169,11 +169,27 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
             call.respondEditAccess(wiki, call.editSession(wiki), null)
         }
 
-        // このブラウザーの編集の許可をやめる（共用の PC など）
+        // このブラウザーの編集の許可をやめる（共用の PC など）。上のバーのボタンからなら、元のページに戻す
         post("/session/logout") {
             wiki.editAccess.revoke(call.request.cookies[EditAccess.COOKIE])
             call.response.headers.append(HttpHeaders.SetCookie, "${EditAccess.COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
-            call.respondRedirect("/session")
+            val back = runCatching { call.receiveParameters()["back"] }.getOrNull()
+            call.respondRedirect(back?.takeIf { safeBack(it) } ?: "/session")
+        }
+
+        // 新しいページ：名前を入れると、そのページの編集画面へ
+        get("/new") {
+            val q = call.request.queryParameters
+            val raw = q["name"]
+            if (raw == null) {
+                val parent = q["parent"]?.let(PagePaths::normalize)?.takeUnless { PagePaths.isSpecial(it) }
+                return@get call.respondNewPage(wiki, parent?.let { "$it/" }.orEmpty())
+            }
+            val path = PagePaths.normalize(raw)
+                ?: return@get call.respondNewPage(wiki, raw, "この名前は使えません（空の階層・使えない文字・200 文字より長い、など）")
+            if (PagePaths.isSpecial(path)) return@get call.respondNewPage(wiki, raw, "「_」で始まる名前は特別なページなので、Web からは作れません")
+            if (path == PagePaths.INDEX || wiki.pageExists(path)) return@get call.respondNewPage(wiki, raw, "「$path」はもうあります。", existing = path)
+            call.respondRedirect(editUrl(path))
         }
 
         // 編集画面に貼った画像を一時置き場に入れる（許可のある人だけ）
@@ -776,3 +792,7 @@ private fun metaJson(path: String, m: PageMeta) = buildJsonObject {
 }
 
 private fun escapeHtml(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+
+/** ログアウトのあとに戻る先として使ってよいか（このサイトの中だけ） */
+internal fun safeBack(url: String): Boolean =
+    url.startsWith("/") && !url.startsWith("//") && !url.contains('\\') && url.none { it.isISOControl() }

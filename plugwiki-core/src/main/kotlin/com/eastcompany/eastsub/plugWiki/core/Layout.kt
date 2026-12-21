@@ -3,6 +3,7 @@ package com.eastcompany.eastsub.plugWiki.core
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.html.respondHtml
+import io.ktor.server.request.uri
 import kotlinx.html.DIV
 import kotlinx.html.FlowContent
 import kotlinx.html.h3
@@ -93,6 +94,8 @@ private suspend fun ApplicationCall.respondWiki(
 ) {
     val chrome = wiki.rendering { wiki.chrome() }
     val now = Instant.now()
+    val session = editSession(wiki)
+    val here = request.uri
     respondHtml(status) {
         lang = "ja"
         head {
@@ -111,6 +114,19 @@ private suspend fun ApplicationCall.respondWiki(
                         li { a(href = "/list") { +"ページ一覧" } }
                         li { a(href = PagePaths.urlPath("記法ガイド")) { +"ヘルプ" } }
                         li { a(href = "/emoji") { +"絵文字" } }
+                    }
+                    // 右端：新しいページと、編集の許可（ログイン・ログアウト）
+                    div("headbar-user") {
+                        a(href = "/new", classes = "headbar-new") { +"＋ 新しいページ" }
+                        if (session != null) {
+                            a(href = "/session", classes = "headbar-name") { +session.player }
+                            form(action = "/session/logout", method = FormMethod.post, classes = "headbar-logout") {
+                                hiddenInput(name = "back") { value = here }
+                                button { +"ログアウト" }
+                            }
+                        } else {
+                            a(href = "/session") { +"ログイン" }
+                        }
                     }
                 }
             }
@@ -208,6 +224,42 @@ private fun DIV.pageTools(wiki: PlugWikiCore, path: String) {
     }
     if (wiki.notEditableReason(path) == null) a(href = editUrl(path)) { +"編集" }
     if (meta != null) a(href = historyUrl(path)) { +"編集記録" }
+    if (!PagePaths.isSpecial(path)) a(href = "/new?parent=" + java.net.URLEncoder.encode(path, Charsets.UTF_8)) { +"この下にページを作る" }
+}
+
+/** 新しいページを作る画面（ページ名を入れると、その編集画面へ移る） */
+internal suspend fun ApplicationCall.respondNewPage(wiki: PlugWikiCore, name: String, error: String? = null, existing: String? = null) {
+    val crumbs = listOf(Crumb(wiki.config.title, "/"), Crumb("新しいページ", null))
+    respondWiki(wiki, "新しいページ", crumbs, if (error != null) HttpStatusCode.BadRequest else HttpStatusCode.OK) {
+        pageInfo(wiki.config.title, "新しいページ", null)
+        div("wiki-body") {
+            id = "wikibody"
+            if (error != null) p("error") {
+                +error
+                if (existing != null) {
+                    +" "
+                    a(href = PagePaths.urlPath(existing)) { +"そのページを開く" }
+                }
+            }
+            form(action = "/new", method = FormMethod.get, classes = "new-page") {
+                p { +"作るページの名前を入れてください。" }
+                input(type = InputType.text, name = "name", classes = "new-page-name") {
+                    value = name
+                    placeholder = "例: ショップ/使い方"
+                    attributes["autofocus"] = "autofocus"
+                    attributes["maxlength"] = "200"
+                    attributes["required"] = "required"
+                }
+                +" "
+                button(classes = "small-button") { +"作る" }
+            }
+            ul {
+                li { code { +"/" }; +" で区切ると、その下のページになります（例: "; code { +"ショップ/使い方" }; +"）" }
+                li { +"使えない文字: "; code { +"\\ : * ? \" < > |" }; +"。「_」で始まる名前は特別なページなので作れません" }
+                li { +"保存するには、マイクラで "; code { +"/wiki edit" }; +" を実行して出たリンクを開いておく必要があります" }
+            }
+        }
+    }
 }
 
 private fun crumbsFor(wiki: PlugWikiCore, path: String, title: String): List<Crumb> {

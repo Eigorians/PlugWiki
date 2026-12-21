@@ -29,6 +29,11 @@ data class WikiConfig(
     val title: String = "PlugWiki",
     /** 外部から見た URL（例: https://wiki.example.com）。空なら http://localhost:port */
     val publicUrl: String = "",
+    /**
+     * 家の中（同じ LAN・同じマシン）から入っているプレイヤーに渡す URL（例: http://192.168.1.10:8080）。空なら使わない。
+     * 家庭用ルーターは中から自分の外向きの URL に入れないことが多いので、その人にだけこちらを渡す
+     */
+    val localUrl: String = "",
     /** Markdown 中の生 HTML を許可するか */
     val allowHtml: Boolean = false,
     /** 右メニューの「最近更新されたページ」の件数 */

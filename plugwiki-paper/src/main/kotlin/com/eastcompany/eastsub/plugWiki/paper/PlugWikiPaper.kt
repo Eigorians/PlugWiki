@@ -17,6 +17,7 @@ class PlugWikiPaper : JavaPlugin() {
     override fun onEnable() {
         saveDefaultConfig()
         wiki = PlugWikiNode(loadWikiConfig(), slF4JLogger)
+        wiki.isLocalPlayer = { id -> PlugWikiNode.isLocalAddress(server.getPlayer(id)?.address?.address) }
         withPluginClassLoader { wiki.start() }
 
         // 同じサーバーの他プラグインから使えるように登録（中継モードでも同じ PlugWikiApi）
@@ -154,6 +155,7 @@ class PlugWikiPaper : JavaPlugin() {
             port = c.getInt("port", 8080),
             title = c.getString("title", "PlugWiki")!!,
             publicUrl = c.getString("public-url").orEmpty(),
+            localUrl = c.getString("local-url").orEmpty().trim(),
             allowHtml = c.getBoolean("allow-html", false),
             recentCount = c.getInt("recent-count", 10),
             atwikiMenuUrl = c.getString("atwiki-menu-url").orEmpty().trim(),

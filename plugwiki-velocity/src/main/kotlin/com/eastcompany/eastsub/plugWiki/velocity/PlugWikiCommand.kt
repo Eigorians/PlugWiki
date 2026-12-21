@@ -24,7 +24,7 @@ class PlugWikiCommand(private val plugin: PlugWikiVelocity) : SimpleCommand {
         val args = invocation.arguments()
         when (args.firstOrNull()?.lowercase()) {
             null -> {
-                val url = plugin.wiki.publicBaseUrl + "/"
+                val url = plugin.wiki.urlFor(plugin.wiki.publicBaseUrl + "/", (sender as? com.velocitypowered.api.proxy.Player)?.uniqueId)
                 sender.sendMessage(
                     Component.text("Wiki: ", NamedTextColor.GRAY).append(
                         Component.text(url, NamedTextColor.AQUA)
@@ -46,7 +46,7 @@ class PlugWikiCommand(private val plugin: PlugWikiVelocity) : SimpleCommand {
                 plugin.downloadReport(sync) { lines ->
                     lines.forEachIndexed { i, l ->
                         var msg = Component.text(l.text, if (!l.ok) NamedTextColor.RED else if (i == 0) NamedTextColor.GREEN else NamedTextColor.GRAY)
-                        l.url?.let { u -> msg = msg.append(Component.text(" [ダウンロード]", NamedTextColor.AQUA).clickEvent(ClickEvent.openUrl(u))) }
+                        l.url?.let { plugin.wiki.urlFor(it, (sender as? com.velocitypowered.api.proxy.Player)?.uniqueId) }?.let { u -> msg = msg.append(Component.text(" [ダウンロード]", NamedTextColor.AQUA).clickEvent(ClickEvent.openUrl(u))) }
                         sender.sendMessage(msg)
                     }
                 }
@@ -132,7 +132,7 @@ class PlugWikiCommand(private val plugin: PlugWikiVelocity) : SimpleCommand {
             ?: return sender.sendMessage(Component.text("ゲーム内のプレイヤーだけが使えます", NamedTextColor.RED))
         plugin.issueEditLink(player.username, player.hasPermission(ADMIN), player.uniqueId) { r ->
             var msg = Component.text(r.message, if (r.ok) NamedTextColor.GREEN else NamedTextColor.RED)
-            r.url?.let { u ->
+            r.url?.let { plugin.wiki.urlFor(it, player.uniqueId) }?.let { u ->
                 msg = msg.append(
                     Component.text(" [ここを開く]", NamedTextColor.AQUA)
                         .decorate(TextDecoration.UNDERLINED)

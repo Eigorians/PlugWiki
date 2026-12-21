@@ -66,6 +66,21 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         start()
     }
 
+    /** プレイヤーが家の中（LAN・同じマシン）から入っているか。各サーバーが接続元の住所から決める */
+    @Volatile
+    var isLocalPlayer: (java.util.UUID) -> Boolean = { false }
+
+    /**
+     * プレイヤーに渡す URL。家の中から入っている人で、local-url があれば、頭の public-url を local-url に替える
+     */
+    fun urlFor(url: String, player: java.util.UUID?): String {
+        val local = config.localUrl.trim().trimEnd('/')
+        if (player == null || local.isEmpty()) return url
+        val base = publicBaseUrl
+        if (!url.startsWith(base) || !runCatching { isLocalPlayer(player) }.getOrDefault(false)) return url
+        return local + url.substring(base.length)
+    }
+
     /** ゲーム内に出す Wiki の URL */
     val publicBaseUrl: String
         get() = relay?.linkBaseUrl ?: config.baseUrl
@@ -193,7 +208,7 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     override fun getDownload(name: String) = current.getDownload(name)
     override fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration): String? = current.downloadUrl(name, maxUses, validFor)
     override fun downloadUrl(name: String, maxUses: Int, validFor: java.time.Duration, player: java.util.UUID?): String? =
-        current.downloadUrl(name, maxUses, validFor, player)
+        current.downloadUrl(name, maxUses, validFor, player)?.let { urlFor(it, player) }
 
     override fun addDownloadListener(listener: java.util.function.Consumer<com.eastcompany.eastsub.plugWiki.api.DownloadEvent>) {
         downloadListeners.addIfAbsent(listener)
@@ -228,6 +243,13 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     override fun appUrl(name: String): String = current.appUrl(name)
 
     companion object {
+        /** 家の中の住所か（127.x・10.x・172.16-31.x・192.168.x・リンクローカル・IPv6 の fc00::/7） */
+        fun isLocalAddress(a: java.net.InetAddress?): Boolean {
+            if (a == null) return false
+            if (a.isLoopbackAddress || a.isSiteLocalAddress || a.isLinkLocalAddress || a.isAnyLocalAddress) return true
+            return a is java.net.Inet6Address && (a.address[0].toInt() and 0xFE) == 0xFC
+        }
+
         /**
          * プラグインを止めるとき（onDisable）に呼ぶ。Web サーバーが使っていたコルーチンのスレッドを止める。
          * 止めないと、/reload のたびに古いプラグインがスレッドごとメモリに残り、いずれメモリが足りなくなる。
