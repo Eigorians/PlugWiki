@@ -155,33 +155,6 @@ class RelayWiki(
         }.getOrElse { PlugWikiCore.ImageResult(false, "メインの Wiki から思わぬ応答がありました: HTTP ${res.statusCode()}") }
     }
 
-    fun addImage(name: String, url: String, by: String): PlugWikiCore.ImageResult {
-        val body = kotlinx.serialization.json.buildJsonObject {
-            put("name", kotlinx.serialization.json.JsonPrimitive(name))
-            put("url", kotlinx.serialization.json.JsonPrimitive(url))
-            put("by", kotlinx.serialization.json.JsonPrimitive(by))
-        }
-        val req = write("/api/images")
-            .header("Content-Type", "application/json")
-            .timeout(java.time.Duration.ofSeconds(60))
-            .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
-            .build()
-        val res = try {
-            send(req)
-        } catch (e: Exception) {
-            return PlugWikiCore.ImageResult(false, "メインの Wiki（$baseUrl）に届きません: $e")
-        }
-        if (res.statusCode() == 401) return PlugWikiCore.ImageResult(false, "メインの Wiki に API キーを断られました。config.yml の api-key を確認してください")
-        return runCatching {
-            val o = Json.parseToJsonElement(res.body()).jsonObject
-            PlugWikiCore.ImageResult(
-                ok = o["ok"]!!.jsonPrimitive.content.toBoolean(),
-                message = o["message"]!!.jsonPrimitive.content,
-                url = o["url"]?.jsonPrimitive?.contentOrNull,
-            )
-        }.getOrElse { PlugWikiCore.ImageResult(false, "メインの Wiki から思わぬ応答がありました: HTTP ${res.statusCode()}") }
-    }
-
     /** 中継モードでは、送信待ちに入れられたら true（メインにページがあったかは分からない） */
     override fun deletePage(path: String): Boolean {
         val p = PagePaths.normalize(path) ?: return false

@@ -114,7 +114,7 @@ internal class GitHubMirror(
         val asset = current[name]?.takeIf { it.name == assetName(name, sha1) } ?: return null
         signed[asset.id]?.let { (url, at) -> if (Duration.between(at, Instant.now()) < SIGNED_REUSE) return url }
         return try {
-            val res = http.send(request("/repos/$repo/releases/assets/${asset.id}").header("Accept", "application/octet-stream").GET().build(), HttpResponse.BodyHandlers.discarding())
+            val res = http.send(request("/repos/$repo/releases/assets/${asset.id}").setHeader("Accept", "application/octet-stream").GET().build(), HttpResponse.BodyHandlers.discarding())
             val location = res.headers().firstValue("Location").orElse(null)
             if (res.statusCode() in 300..399 && location != null) {
                 signed[asset.id] = location to Instant.now()

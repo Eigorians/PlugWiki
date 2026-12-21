@@ -66,6 +66,7 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
     val css = DefaultPages.css()
     val editorJs = DefaultPages.static("editor.js")
     val inventoryJs = DefaultPages.static("inventory.js")
+    val codemirrorJs = DefaultPages.static("codemirror.js")
     val pageLimit = RateLimiter(wiki.config.rateLimitPerMinute)
     val previewLimit = RateLimiter(wiki.config.previewLimitPerMinute)
     val downloadLimit = RateLimiter(wiki.config.downloadLimitPerMinute)
@@ -276,7 +277,7 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
             call.respondBytes(data, ContentType.parse(type.contentType))
         }
 
-        // /plugwiki image で入れた一時画像（編集画面とプレビューで使う）
+        // 編集画面で貼った一時画像（保存するまで、編集画面とプレビューで使う）
         get("${ImageInbox.PREFIX}{key...}") {
             val key = call.parameters.getAll("key").orEmpty().joinToString("/")
             val e = wiki.inbox().get(key) ?: return@get call.respond(HttpStatusCode.NotFound)
@@ -286,22 +287,6 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
             call.response.headers.append("X-Content-Type-Options", "nosniff")
             call.response.headers.append(HttpHeaders.CacheControl, "no-cache")
             call.respondBytes(data, ContentType.parse(FileStore.typeOf(e.fileName)!!.contentType))
-        }
-
-        // 一時画像の一覧（編集画面の「画像を貼る」で使う。新しい順）
-        get("/api/inbox") {
-            val json = buildJsonArray {
-                wiki.inbox().list().filterNot { it.pasted }.forEach { e ->
-                    addJsonObject {
-                        put("player", e.player)
-                        put("name", e.name)
-                        put("url", e.url)
-                        put("at", e.at.toString())
-                    }
-                }
-            }
-            call.response.headers.append(HttpHeaders.CacheControl, "no-store")
-            call.respondText(json.toString(), ContentType.Application.Json)
         }
 
         // 部品の一覧（編集画面の「部品を入れる」で使う）。?path= のページで使っているかも返す
@@ -475,25 +460,6 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
             call.respondText(html, ContentType.Text.Html.withCharset(Charsets.UTF_8))
         }
 
-        // 一時置き場に画像を入れる（中継モードのサーバーから、ゲーム内のコマンドで呼ばれる）
-        post("/api/images") {
-            if (!call.authorized(wiki)) return@post call.respond(HttpStatusCode.Unauthorized)
-            val o = runCatching { Json.parseToJsonElement(call.receiveText()).jsonObject }.getOrNull()
-            val name = o?.get("name")?.jsonPrimitive?.content
-            val url = o?.get("url")?.jsonPrimitive?.content
-            val by = o?.get("by")?.jsonPrimitive?.content
-            if (name.isNullOrBlank() || url.isNullOrBlank() || by.isNullOrBlank()) {
-                return@post call.respond(HttpStatusCode.BadRequest, "name / url / by がありません")
-            }
-            val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { wiki.addImage(name, url, by) }
-            val json = buildJsonObject {
-                put("ok", r.ok)
-                put("message", r.message)
-                r.url?.let { put("url", it) }
-            }
-            call.respondText(json.toString(), ContentType.Application.Json)
-        }
-
         // Minecraft の絵文字（名前に . があればリソースパックのアイテム）
         get("$EMOJI_PREFIX{file}") {
             val name = call.parameters["file"].orEmpty().removeSuffix(".png")
@@ -523,6 +489,7 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
 
         get("/static/wiki.css") { call.respondText(css, ContentType.Text.CSS.withCharset(Charsets.UTF_8)) }
         get("/static/editor.js") { call.respondText(editorJs, ContentType.Text.JavaScript.withCharset(Charsets.UTF_8)) }
+        get("/static/codemirror.js") { call.respondText(codemirrorJs, ContentType.Text.JavaScript.withCharset(Charsets.UTF_8)) }
         get("/static/inventory.js") { call.respondText(inventoryJs, ContentType.Text.JavaScript.withCharset(Charsets.UTF_8)) }
 
         // ---- HTTP API ----

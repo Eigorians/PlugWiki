@@ -4,10 +4,41 @@
   var ta = document.querySelector(".editor-text");
   var pv = document.getElementById("editor-preview");
   if (!ta || !pv) return;
+  // 編集欄を CodeMirror にする（見た目をプレビューに寄せる）。ta は textarea と同じように使える窓口になる。
+  // 読み込めなかったときや ?plain=1 のときは、今までの textarea のまま
+  if (window.PlugWikiCM && !/[?&]plain=1(&|$)/.test(location.search)) {
+    try { ta = window.PlugWikiCM.create(ta, { path: pv.getAttribute("data-path") || "" }); } catch (e) { if (window.console) console.error(e); }
+  }
+
+  // ---- プレビューの開け閉め（CodeMirror の編集欄のときだけ。閉じているあいだはプレビューを作らない） ----
+  var PREVIEW_KEY = "plugwiki.showPreview";
+  var wrap = pv.parentElement;
+  var previewBtn = document.querySelector(".toggle-preview");
+  var previewOn = !ta.isCM || localStorage.getItem(PREVIEW_KEY) === "1";
+  var previewStale = false;
+  function applyPreview() {
+    wrap.classList.toggle("no-preview", !previewOn);
+    if (previewBtn) previewBtn.setAttribute("aria-pressed", previewOn ? "true" : "false");
+    var fb = document.querySelector(".follow-caret");
+    if (fb) fb.hidden = !previewOn;
+  }
+  if (ta.isCM && previewBtn) {
+    previewBtn.hidden = false;
+    previewBtn.addEventListener("click", function () {
+      previewOn = !previewOn;
+      localStorage.setItem(PREVIEW_KEY, previewOn ? "1" : "0");
+      applyPreview();
+      if (previewOn && previewStale) refresh();
+      else if (previewOn) follow(false);
+    });
+  }
+  applyPreview();
 
   // ---- プレビュー ----
   var timer = null, seq = 0;
   function refresh() {
+    if (!previewOn) { previewStale = true; return; }
+    previewStale = false;
     var my = ++seq;
     fetch("/api/preview", {
       method: "POST",
@@ -59,14 +90,35 @@
     return best;
   }
 
+  // カーソルのあるかたまりの左横を照らす印（プレビューを描き直すと消えるので、無ければ作り直す）
+  function placeMark() {
+    var el = followOn ? pv.querySelector(".pv-cursor") : null;
+    var mark = pv.querySelector(".pv-caret");
+    if (!el) { if (mark) mark.remove(); return; }
+    if (!mark) {
+      mark = document.createElement("div");
+      mark.className = "pv-caret";
+      mark.setAttribute("aria-hidden", "true");
+      pv.appendChild(mark);
+    }
+    var pr = pv.getBoundingClientRect(), er = el.getBoundingClientRect();
+    var top = er.top - pr.top - pv.clientTop + pv.scrollTop;
+    var left = er.left - pr.left - pv.clientLeft + pv.scrollLeft;
+    mark.style.top = top + "px";
+    mark.style.height = Math.max(er.height, 16) + "px";
+    mark.style.left = Math.max(2, left - 11) + "px";
+  }
+
   function follow(fromCaret) {
+    if (!previewOn) return;
     var old = pv.querySelector(".pv-cursor");
-    if (!followOn) { if (old) old.classList.remove("pv-cursor"); return; }
+    if (!followOn) { if (old) old.classList.remove("pv-cursor"); placeMark(); return; }
     var line = caretLine();
     var el = blockFor(line);
     if (old && old !== el) old.classList.remove("pv-cursor");
+    if (el) el.classList.add("pv-cursor");
+    placeMark();
     if (!el) return;
-    el.classList.add("pv-cursor");
     // 行が変わったとき、または描き直したときだけスクロール。プレビューを自分で動かした直後は追わない
     if ((fromCaret && line === lastLine) || Date.now() < userScrollUntil) return;
     lastLine = line;
@@ -83,8 +135,12 @@
     frame = setTimeout(function () { frame = 0; follow(true); }, 30);
   }
 
-  document.addEventListener("selectionchange", function () { if (document.activeElement === ta) scheduleFollow(); });
+  if (ta.isCM) ta.addEventListener("caret", function () { if (ta.hasFocus()) scheduleFollow(); });
+  else document.addEventListener("selectionchange", function () { if (document.activeElement === ta) scheduleFollow(); });
   ["keyup", "click", "focus"].forEach(function (t) { ta.addEventListener(t, scheduleFollow); });
+  window.addEventListener("resize", placeMark);
+  pv.addEventListener("load", placeMark, true); // 画像が読み込まれて、高さが変わったとき
+  pv.addEventListener("toggle", placeMark, true); // 折りたたみを開け閉めしたとき
   ["wheel", "touchmove", "mousedown", "keydown"].forEach(function (t) {
     pv.addEventListener(t, function () { userScrollUntil = Date.now() + 3000; }, { passive: true });
   });
@@ -119,6 +175,13 @@
 
   // 本文を書き換える（Ctrl+Z で戻せるように、できれば入力として入れる）
   function replaceRange(start, end, text) {
+    if (ta.isCM) {
+      ta.replace(start, end, text);
+      ta.focus();
+      clearTimeout(timer);
+      refresh();
+      return;
+    }
     ta.focus();
     ta.setSelectionRange(start, end);
     var ok = false;
@@ -184,83 +247,17 @@
     replaceRange(target.start + 2, target.start + 2 + target.alt.length, base + "|" + width);
   }
 
-  // ---- 画像を貼る（一時置き場から選ぶ） ----
-  var dialog = document.getElementById("image-picker");
-  var listBox = document.getElementById("image-picker-list");
-  var caret = 0;
-  var PLAYER_KEY = "plugwiki.player";
-
-  function ago(iso) {
-    var s = (Date.now() - new Date(iso).getTime()) / 1000;
-    if (s < 60) return "たった今";
-    if (s < 3600) return Math.floor(s / 60) + " 分前";
-    return Math.floor(s / 3600) + " 時間前";
-  }
-
-  function openPicker() {
-    caret = ta.selectionStart;
-    listBox.textContent = "読み込み中…";
-    if (dialog.showModal) dialog.showModal(); else dialog.setAttribute("open", "");
-    fetch("/api/inbox").then(function (r) { return r.json(); }).then(function (items) {
-      listBox.textContent = "";
-      if (!items.length) {
-        var p = document.createElement("p");
-        p.className = "note";
-        p.textContent = "一時置き場に画像がありません。マイクラで /plugwiki image <名前> <URL> を実行すると、ここに出ます。";
-        listBox.appendChild(p);
-        return;
-      }
-      // プレイヤーごとに分ける。前に選んだプレイヤーを一番上に、あとは新しく入れた順
-      var groups = {}, order = [];
-      items.forEach(function (it) {
-        if (!groups[it.player]) { groups[it.player] = []; order.push(it.player); }
-        groups[it.player].push(it);
-      });
-      var me = localStorage.getItem(PLAYER_KEY);
-      if (me && groups[me]) order = [me].concat(order.filter(function (p) { return p !== me; }));
-      order.forEach(function (player, i) {
-        var d = document.createElement("details");
-        d.className = "picker-group";
-        if (i === 0 || order.length <= 2) d.open = true;
-        var s = document.createElement("summary");
-        s.textContent = player + "（" + groups[player].length + " 枚）";
-        d.appendChild(s);
-        var grid = document.createElement("div");
-        grid.className = "picker-grid";
-        groups[player].forEach(function (it) {
-          var b = document.createElement("button");
-          b.type = "button";
-          b.className = "picker-item";
-          var img = document.createElement("img");
-          img.src = it.url;
-          img.alt = it.name;
-          img.loading = "lazy";
-          var name = document.createElement("span");
-          name.className = "picker-name";
-          name.textContent = it.name;
-          var time = document.createElement("span");
-          time.className = "picker-time";
-          time.textContent = ago(it.at);
-          b.appendChild(img); b.appendChild(name); b.appendChild(time);
-          b.addEventListener("click", function () {
-            localStorage.setItem(PLAYER_KEY, player);
-            closePicker();
-            insertAt(caret, "![" + it.name + "](" + it.url + ")");
-          });
-          grid.appendChild(b);
-        });
-        d.appendChild(grid);
-        listBox.appendChild(d);
-      });
-    }).catch(function () { listBox.textContent = "一覧を読めませんでした。"; });
-  }
-
-  function closePicker() { if (dialog.close) dialog.close(); else dialog.removeAttribute("open"); }
-
-  document.getElementById("image-picker-close").addEventListener("click", closePicker);
-  dialog.addEventListener("click", function (e) { if (e.target === dialog) closePicker(); });
-  Array.prototype.forEach.call(document.querySelectorAll(".open-image-picker"), function (b) {
-    b.addEventListener("click", openPicker);
+  // ---- 画像を貼る（右クリック →「🖼 画像を貼る」。パソコンのフォルダーから選ぶ） ----
+  var fileInput = document.createElement("input");
+  fileInput.type = "file";
+  fileInput.accept = "image/*";
+  fileInput.multiple = true;
+  fileInput.hidden = true;
+  document.body.appendChild(fileInput);
+  function openPicker() { fileInput.value = ""; fileInput.click(); }
+  fileInput.addEventListener("change", function () {
+    var files = imageFiles(fileInput.files);
+    if (files.length) { ta.focus(); uploadImages(files); }
   });
 
   // ---- 画像のコピー＆ペースト・ドラッグ（ゲーム内の /wiki edit のリンクで許可した人だけ） ----
@@ -634,6 +631,107 @@
     item("色を消す", function () { pick(null); });
   }
 
+  // ---- 選んだ文字の書式（右クリックの「選んだとき」のメニュー） ----
+
+  // 選んだ文字を mark で囲む。もう囲まれていれば外す（太字 ** と取り消し線 ~~）
+  function toggleWrap(mark, sample) {
+    var v = ta.value, s = ta.selectionStart, e = ta.selectionEnd, n = mark.length;
+    var sel = v.slice(s, e);
+    if (!sel) {
+      replaceRange(s, s, mark + sample + mark);
+      ta.setSelectionRange(s + n, s + n + sample.length);
+      return;
+    }
+    if (sel.length >= 2 * n && sel.slice(0, n) === mark && sel.slice(-n) === mark) {
+      var inner = sel.slice(n, -n);
+      replaceRange(s, e, inner);
+      ta.setSelectionRange(s, s + inner.length);
+      return;
+    }
+    if (v.slice(s - n, s) === mark && v.slice(e, e + n) === mark) {
+      replaceRange(s - n, e + n, sel);
+      ta.setSelectionRange(s - n, s - n + sel.length);
+      return;
+    }
+    replaceRange(s, e, mark + sel + mark);
+    ta.setSelectionRange(s + n, s + n + sel.length);
+  }
+
+  // 文字の大きさ &size(px){..}。選んだ範囲を含む &size があれば、それを置き換える（px が null なら外す）
+  var SIZE_SPAN = /&size\(\d*\)\{([^{}]*)\}/g;
+  function textSize(px) {
+    var v = ta.value, s = ta.selectionStart, e = ta.selectionEnd;
+    var ls = v.lastIndexOf("\n", s - 1) + 1, le = v.indexOf("\n", s); if (le < 0) le = v.length;
+    var line = v.slice(ls, le), m, hit = null;
+    SIZE_SPAN.lastIndex = 0;
+    while ((m = SIZE_SPAN.exec(line))) {
+      if (ls + m.index <= s && e <= ls + m.index + m[0].length) { hit = m; break; }
+    }
+    if (hit) {
+      var a = ls + hit.index, inner = hit[1];
+      var rep = px ? "&size(" + px + "){" + inner + "}" : inner;
+      replaceRange(a, a + hit[0].length, rep);
+      var st = px ? a + rep.length - inner.length - 1 : a;
+      ta.setSelectionRange(st, st + inner.length);
+      return;
+    }
+    if (!px) return;
+    var sel = v.slice(s, e) || "文字";
+    var head = "&size(" + px + "){";
+    replaceRange(s, e, head + sel + "}");
+    ta.setSelectionRange(s + head.length, s + head.length + sel.length);
+  }
+
+  var SIZES = [["とても小さい", 10], ["小さい", 12], ["大きい", 20], ["とても大きい", 26], ["特大", 34]];
+  function sizeMenu() {
+    menu.textContent = "";
+    var h = document.createElement("div");
+    h.className = "ctx-title";
+    h.textContent = "文字の大きさ";
+    menu.appendChild(h);
+    SIZES.forEach(function (z) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.textContent = z[0] + "（" + z[1] + "）";
+      b.style.fontSize = Math.min(z[1], 22) + "px";
+      b.addEventListener("mousedown", function (e) { e.preventDefault(); });
+      b.addEventListener("click", function () { hideMenu(); textSize(z[1]); });
+      menu.appendChild(b);
+    });
+    menu.appendChild(document.createElement("hr"));
+    item("大きさを戻す", function () { textSize(null); });
+  }
+
+  function headingMenu() {
+    menu.textContent = "";
+    var h = document.createElement("div");
+    h.className = "ctx-title";
+    h.textContent = "見出し（選んだ行）";
+    menu.appendChild(h);
+    item("大見出し（##）", function () { heading(2); });
+    item("中見出し（###）", function () { heading(3); });
+    item("小見出し（####）", function () { heading(4); });
+  }
+
+  // リンク。URL なら [文字](URL)、ページなら [[文字>ページ]]（同じ名前なら [[ページ]]）
+  function link() {
+    var s = ta.selectionStart, e = ta.selectionEnd;
+    var sel = ta.value.slice(s, e).trim();
+    var isUrl = /^https?:\/\/\S+$/.test(sel);
+    var to = window.prompt("リンク先（ページの名前か、https:// で始まる URL）", isUrl ? sel : "");
+    if (to === null) { ta.focus(); return; }
+    to = to.trim();
+    if (!to) { ta.focus(); return; }
+    var text = ta.value.slice(s, e);
+    if (!text) text = /^https?:\/\//.test(to) ? "リンク" : to;
+    var rep, inner;
+    if (/^https?:\/\//.test(to)) { rep = "[" + text + "](" + to + ")"; inner = 1; }
+    else if (to === text.trim()) { rep = "[[" + to + "]]"; inner = 2; text = to; }
+    else { rep = "[[" + text + ">" + to + "]]"; inner = 2; }
+    replaceRange(s, e, rep);
+    ta.setSelectionRange(s + inner, s + inner + text.length);
+  }
+
   // ---- 右クリックメニュー（Shift を押しながら右クリックで、いつものメニュー） ----
   var menu = document.createElement("div");
   menu.className = "ctx-menu";
@@ -667,16 +765,19 @@
     e.preventDefault();
     var hasSel = ta.selectionStart !== ta.selectionEnd;
     menu.textContent = "";
-    item("🖼 画像を貼る", openPicker);
+    // 書式（選んでいなければ、見本の文字を入れて選んだ状態にする）
+    subItem("🎨 色 ▸", function () { palette("文字の色", TEXT_COLORS, textColor, false); });
+    subItem("🔠 サイズ ▸", sizeMenu);
+    item("𝐁 太字", function () { toggleWrap("**", "太字"); });
+    item("S̶ 取り消し線", function () { toggleWrap("~~", "取り消し線"); });
+    item("🔗 リンク", link);
+    subItem("📑 見出し ▸", headingMenu);
     menu.appendChild(document.createElement("hr"));
-    item("大見出し（##）", function () { heading(2); });
-    item("中見出し（###）", function () { heading(3); });
-    item("小見出し（####）", function () { heading(4); });
+    item("🖼 画像を貼る", openPicker);
     item(ta.value.slice(ta.selectionStart, ta.selectionEnd).indexOf("\t") >= 0 ? "▦ 選んだ範囲を表にする" : "▦ 表", table);
     subItem("＋ 入れる ▸", insertMenu);
-    menu.appendChild(document.createElement("hr"));
-    subItem("🎨 文字の色 ▸", function () { palette("文字の色", TEXT_COLORS, textColor, false); });
     if (tableRow()) {
+      menu.appendChild(document.createElement("hr"));
       subItem("🎨 マスの背景色 ▸", function () { palette("マスの背景色", BG_COLORS, function (c) { cellColor("BGCOLOR", c, false); }, true); });
       subItem("🎨 行の背景色 ▸", function () { palette("行の背景色", BG_COLORS, function (c) { cellColor("BGCOLOR", c, true); }, true); });
       subItem("🎨 行の文字の色 ▸", function () { palette("行の文字の色", TEXT_COLORS, function (c) { cellColor("COLOR", c, true); }, false); });
@@ -694,12 +795,16 @@
       item("貼り付けは Ctrl+V", function () { ta.focus(); }, false);
     }
     item("すべて選択", function () { ta.focus(); ta.select(); });
+    showMenuAt(e);
+  });
+
+  function showMenuAt(e) {
     menu.style.display = "block";
     var x = Math.min(e.clientX, window.innerWidth - menu.offsetWidth - 4);
     var y = Math.min(e.clientY, window.innerHeight - menu.offsetHeight - 4);
     menu.style.left = x + "px";
     menu.style.top = y + "px";
-  });
+  }
   document.addEventListener("click", hideMenu);
   document.addEventListener("scroll", hideMenu, true);
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") hideMenu(); });

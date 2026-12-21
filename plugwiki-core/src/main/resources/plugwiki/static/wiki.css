@@ -351,15 +351,71 @@ a.ai-button::before { content: "🤖 "; }
 .editor-toolbar button:hover { border-color: var(--accent); }
 .editor-toolbar .note { font-size: 12px; color: #777; }
 .editor-toolbar .follow-caret[aria-pressed="false"] { color: #999; text-decoration: line-through; }
-.editor-preview .pv-cursor { background: rgba(255, 213, 79, 0.28); box-shadow: -6px 0 0 rgba(255, 179, 0, 0.75); border-radius: 2px; transition: background 0.15s; }
+/* カーソルのある行の左横を照らす（本文には色を付けない） */
+.editor-preview .pv-caret { position: absolute; width: 4px; border-radius: 2px; background: #ffb300; box-shadow: 0 0 6px 2px rgba(255, 179, 0, 0.55); pointer-events: none; transition: top 0.12s ease, height 0.12s ease; z-index: 1; }
 .editor-wrap { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .editor-wrap .editor-text { height: 70vh; resize: vertical; }
-.editor-preview { border: 1px dashed var(--line); padding: 8px 16px; height: 70vh; overflow: auto; background: #fff; }
+/* プレビューを閉じたときは、編集欄だけを広く */
+.editor-wrap.no-preview { grid-template-columns: 1fr; }
+.editor-wrap.no-preview .editor-preview { display: none; }
+.editor-wrap.no-preview .editor-cm .cm-editor { height: 78vh; }
+.editor-toolbar .toggle-preview[aria-pressed="false"] { color: #777; }
+.editor-toolbar .toggle-preview[aria-pressed="true"] { border-color: var(--accent); }
+
+/* ---- 編集欄（CodeMirror）。見た目をプレビューに寄せる。Markdown の記号は薄く残す ---- */
+.editor-cm { min-width: 0; }
+.editor-cm .cm-editor { height: 70vh; border: 1px solid #ccc; background: #fff; font-size: 15px; }
+.editor-cm .cm-editor.cm-focused { outline: 2px solid rgba(255, 153, 0, 0.35); outline-offset: -1px; }
+.editor-cm .cm-scroller { font-family: inherit; line-height: 1.7; }
+.editor-cm .cm-content { padding: 8px 4px; }
+.editor-cm .cm-line { padding: 0 12px; }
+.editor-cm .cm-md-mark { color: #b5b5b5; font-weight: normal; font-style: normal; text-decoration: none; }
+.editor-cm .cm-md-strong { font-weight: 700; }
+.editor-cm .cm-md-em { font-style: italic; }
+.editor-cm .cm-md-del { text-decoration: line-through; }
+.editor-cm .cm-md-link { color: var(--link); text-decoration: underline; }
+.editor-cm .cm-md-url { color: #9aa7b5; }
+.editor-cm .cm-md-code { font-family: Consolas, "Courier New", monospace; background: #f3f3f3; border-radius: 3px; }
+.editor-cm .cm-md-quote { color: #666; }
+.editor-cm .cm-pw-directive { font-family: Consolas, "Courier New", monospace; font-size: 13px; color: #7b5ea7; }
+/* 見出し（プレビューの h1〜h4 と同じ） */
+.editor-cm .cm-h { font-weight: 700; }
+.editor-cm .cm-h1 { font-size: 24px; }
+.editor-cm .cm-h2 { background: var(--dark); border-left: 2px solid var(--accent); color: #fff; font-size: 20px; padding: 4px 8px; margin: 6px 0; }
+.editor-cm .cm-h2 .cm-md-mark { color: #8c8c8c; }
+.editor-cm .cm-h2 .cm-md-link { color: #fff; }
+.editor-cm .cm-h3 { border-bottom: 1px solid var(--line); border-left: 2px solid var(--accent); color: var(--dark); font-size: 20px; padding: 2px 8px; margin: 6px 0; }
+.editor-cm .cm-h4 { border-bottom: 1px dotted var(--line); color: var(--dark); font-size: 16px; }
+/* 表はいつも表のまま。マスをクリックして書き換え、右クリックで行と列を足す・消す */
+.editor-cm .cm-pw-table { padding: 0 12px; }
+.editor-cm .cm-pw-table table { margin: 4px 0 8px; }
+.editor-cm .cm-pw-table th, .editor-cm .cm-pw-table td { cursor: text; min-width: 2em; }
+.editor-cm .cm-pw-table th:hover, .editor-cm .cm-pw-table td:hover { box-shadow: inset 0 0 0 1px rgba(255, 153, 0, 0.6); }
+.editor-cm .cm-pw-table .cm-pw-editing { outline: 2px solid var(--accent); outline-offset: -2px; font-family: Consolas, "Courier New", monospace; font-size: 13px; white-space: pre-wrap; }
+/* 画像・絵文字・部品・インベントリ（カーソルが外にあるとき）。クリックすると文字に戻る */
+/* 画像は横にドラッグで大きさを変える（右の端に取っ手） */
+.editor-cm .cm-pw-imgwrap { position: relative; display: inline-block; max-width: 100%; vertical-align: bottom; line-height: 0; }
+.editor-cm .cm-pw-img { max-width: 100%; cursor: ew-resize; touch-action: none; user-select: none; }
+.editor-cm .cm-pw-imgwrap:hover .cm-pw-img, .editor-cm .cm-pw-resizing .cm-pw-img { outline: 2px solid var(--accent); }
+.editor-cm .cm-pw-imghandle { position: absolute; top: 0; right: -5px; width: 10px; height: 100%; cursor: ew-resize; touch-action: none; }
+.editor-cm .cm-pw-imgwrap:hover .cm-pw-imghandle::after, .editor-cm .cm-pw-resizing .cm-pw-imghandle::after { content: ""; position: absolute; top: 50%; left: 3px; width: 4px; height: 28px; margin-top: -14px; border-radius: 2px; background: var(--accent); }
+.editor-cm .cm-pw-imgsize { position: absolute; right: 8px; bottom: 6px; line-height: 1.4; font-size: 12px; color: #fff; background: rgba(0, 0, 0, 0.6); border-radius: 3px; padding: 0 6px; }
+.editor-cm .cm-pw-imgsize:empty { display: none; }
+.editor-cm .cm-pw-emoji:hover { outline: 2px dashed rgba(255, 153, 0, 0.6); }
+.editor-cm .cm-pw-emoji { height: 1.2em; vertical-align: -0.2em; cursor: text; }
+.editor-cm .cm-pw-block { padding: 2px 12px; cursor: text; color: #999; }
+.editor-cm .cm-pw-block > * { color: var(--text); }
+.editor-cm .cm-pw-block:hover { outline: 2px dashed rgba(255, 153, 0, 0.5); outline-offset: -2px; }
+/* 部品・ページ一覧は、#part の行の下にいつも出す（クリックしても切り替わらない。直すのは上の行の文字） */
+.editor-cm .cm-pw-block.cm-pw-below { cursor: default; border-left: 3px solid #d8cbe8; margin: 2px 12px 6px; padding: 2px 10px; background: #fbf9fd; }
+.editor-cm .cm-pw-block.cm-pw-below:hover { outline: none; }
+.editor-cm .cm-pw-block.cm-pw-failed { font-family: Consolas, "Courier New", monospace; font-size: 13px; color: #7b5ea7; white-space: pre-wrap; }
+.editor-preview { position: relative; border: 1px dashed var(--line); padding: 8px 16px; height: 70vh; overflow: auto; background: #fff; }
 .editor-preview img[data-img] { cursor: ew-resize; touch-action: none; }
 .editor-preview img[data-img]:hover, .editor-preview img.resizing { outline: 2px solid var(--accent); }
 @media (max-width: 900px) {
   .editor-wrap { grid-template-columns: 1fr; }
-  .editor-wrap .editor-text, .editor-preview { height: 45vh; }
+  .editor-wrap .editor-text, .editor-preview, .editor-cm .cm-editor { height: 45vh; }
 }
 .resize-badge { position: fixed; display: none; z-index: 1000; background: #222; color: #fff; font-size: 12px; padding: 2px 8px; border-radius: 3px; pointer-events: none; }
 .ctx-menu { position: fixed; display: none; z-index: 1000; min-width: 180px; background: #fff; border: 1px solid #ccc; box-shadow: 0 4px 12px rgba(0,0,0,.2); padding: 4px 0; border-radius: 4px; }

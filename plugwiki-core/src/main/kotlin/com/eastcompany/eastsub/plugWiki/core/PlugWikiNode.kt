@@ -175,13 +175,6 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
         else -> "${bytes}B"
     }
 
-    /** `/plugwiki image <名前> <URL>`：画像を一時置き場に入れる（通信するので、メインスレッドで呼ばない） */
-    fun addImage(name: String, url: String, by: String): PlugWikiCore.ImageResult = when (val w = current) {
-        is PlugWikiCore -> w.addImage(name, url, by)
-        is RelayWiki -> w.addImage(name, url, by)
-        else -> PlugWikiCore.ImageResult(false, "画像を入れられません")
-    }
-
     override fun deletePage(path: String): Boolean = current.deletePage(path)
     override fun listPages(): List<PageInfo> = current.listPages()
     override fun pageUrl(path: String): String = current.pageUrl(path)

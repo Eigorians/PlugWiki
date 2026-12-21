@@ -90,15 +90,6 @@ class PlugWikiPaper : JavaPlugin() {
         })
     }
 
-    /** /plugwiki image：URL から画像を取るので非同期で実行し、結果はメインスレッドで返す */
-    fun addImage(name: String, url: String, by: String, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.ImageResult) -> Unit) {
-        server.scheduler.runTaskAsynchronously(this, Runnable {
-            val result = wiki.addImage(name, url, by)
-            if (result.ok) logger.info("$by が Wiki の一時置き場に画像「$name」を入れました: $url")
-            server.scheduler.runTask(this, Runnable { done(result) })
-        })
-    }
-
     private fun newServerId(): String =
         "srv-" + java.util.HexFormat.of().formatHex(ByteArray(3).also { java.security.SecureRandom().nextBytes(it) })
 

@@ -49,7 +49,6 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
     private var downloads = newDownloads(config)
 
     /** URL から画像を取る（テストでは LAN のアドレスも許す） */
-    internal var imageFetcher = ImageFetcher(config.maxFileMb.toLong() * 1024 * 1024)
 
     private var server: WikiServer? = null
     private var menuSync: AtwikiMenuSync? = null
@@ -90,6 +89,8 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
                 "ほかのサーバーが Wiki を置いているなら、このサーバーは mode: relay にします。それまで zip は配りません", config.host, config.port, e)
         }
         github = newGitHub(config)?.also { it.start() }
+        unusedImages = UnusedImages({ files }, { store.list().asSequence().mapNotNull { store.read(it.path) } }, config.pagesDir, log)
+            .also { it.start() }
         if (config.atwikiMenuUrl.isNotBlank()) {
             menuSync = AtwikiMenuSync(config.atwikiMenuUrl, config.atwikiMenuIntervalMinutes, store, log).also { it.start() }
         }
@@ -99,6 +100,8 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
     fun stop() {
         github?.stop()
         github = null
+        unusedImages?.stop()
+        unusedImages = null
         menuSync?.stop()
         menuSync = null
         textures?.stop()
@@ -121,11 +124,14 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
         files = newFileStore(newConfig)
         inbox = newInbox(newConfig)
         downloads = newDownloads(newConfig)
-        imageFetcher = ImageFetcher(newConfig.maxFileMb.toLong() * 1024 * 1024)
         start()
     }
 
     val isRunning: Boolean get() = server != null
+
+    /** 使われていない貼った画像の片付け（start で動かす） */
+    @Volatile
+    private var unusedImages: UnusedImages? = null
 
     /** 独立サーバーとして動くときの管理（`/api/admin/...`）。Paper / Velocity の中では null */
     @Volatile
@@ -367,26 +373,6 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
     data class ImageResult(val ok: Boolean, val message: String, val url: String? = null)
 
     /**
-     * ゲーム内の `/plugwiki image <名前> <URL>`。URL から画像を取って一時置き場に置く（通信するので、メインスレッドで呼ばない）。
-     * @param by 実行したプレイヤー（一時置き場のフォルダになる）
-     */
-    fun addImage(name: String, url: String, by: String): ImageResult {
-        if (ImageInbox.cleanName(name) == null) return ImageResult(false, "名前に使える文字がありません: $name")
-        return try {
-            val data = imageFetcher.fetch(url)
-            val e = inbox.add(data, by, name, url)
-            ImageResult(
-                true,
-                "一時置き場に「${e.name}」を入れました（${inbox.ttlHours} 時間で消えます）。" +
-                    "Wiki の編集画面で右クリック →「画像を貼る」から選べます",
-                config.baseUrl + e.url,
-            )
-        } catch (e: IllegalArgumentException) {
-            ImageResult(false, e.message ?: "画像を入れられませんでした")
-        }
-    }
-
-    /**
      * ゲーム内の `/plugwiki edit`（`/plugwiki image` も同じ）。開くとそのブラウザーで Web から編集できるようになるリンクを作る。
      * リンクは 1 回だけ使え、すぐ切れる
      */
@@ -419,7 +405,9 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
     internal fun pasteImage(data: ByteArray, player: String, now: Instant = Instant.now()): ImageInbox.Entry {
         editAccess.countPaste(player, now)
         val id = java.util.UUID.randomUUID().toString().replace("-", "").take(8)
-        return inbox.add(data, player, "画像-$id", ImageInbox.PASTED, now, PASTE_LIFE)
+        // 名前に貼った人を入れる（画像-<プレイヤー>-<番号>）。使われなくなったら UnusedImages が 1 日で消す
+        val who = player.replace(Regex("[^A-Za-z0-9_.-]"), "_").take(32).ifEmpty { "someone" }
+        return inbox.add(data, player, "${UnusedImages.PREFIX}$who-$id", ImageInbox.PASTED, now, PASTE_LIFE)
     }
 
     /** 貼った画像を保存せずに置いておける時間（書くのに時間がかかっても消えないよう、長めにする） */

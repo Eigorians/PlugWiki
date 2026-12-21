@@ -26,11 +26,10 @@ import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 /**
- * 画像の一時置き場。ゲーム内で `/plugwiki image <名前> <URL>` を実行すると、サーバーがその URL から画像を取って
- * `<置き場>/<プレイヤー>/<名前>.png` に置く。編集画面ではここから画像を選んで貼り、下書きを反映（apply）したときに、
- * 使った画像だけを本保存する。
+ * 画像の一時置き場。Web の編集画面で貼った（ドラッグ・貼り付け・ファイルを選んだ）画像を
+ * `<置き場>/<プレイヤー>/<名前>.png` に置く。ページを保存したときに、本文で使った画像だけを本保存する。
  *
- * 画像を入れられるのはマイクラにログインした人だけなので、だれが入れたかが残り、荒らしや画像置き場としての悪用を防げる。
+ * 画像を入れられるのは、マイクラの /wiki edit で編集の許可を受けた人だけなので、だれが入れたかが残り、荒らしや画像置き場としての悪用を防げる。
  * 一定時間たった画像は消える。
  */
 class ImageInbox(
@@ -177,79 +176,5 @@ class ImageInbox(
 
         /** 本文の中の一時画像の参照（`/inbox/Steve/%E3%83%9C.png`）。グループ 1 がエンコードされたままのキー */
         val REFERENCE = Regex("""/inbox/([^\s()"'<>]+?\.(?:png|jpg|gif|webp))""")
-    }
-}
-
-/**
- * URL から画像を取ってくる。サーバー内部（localhost や LAN）への問い合わせに使われないよう、
- * https だけ・公開アドレスだけを受け付け、転送（リダイレクト）も 1 回ずつ確かめる。
- */
-class ImageFetcher(private val maxBytes: Long, private val allowPrivate: Boolean = false) {
-    private val http = HttpClient.newBuilder()
-        .connectTimeout(Duration.ofSeconds(10))
-        .followRedirects(HttpClient.Redirect.NEVER)
-        .build()
-
-    /** @throws IllegalArgumentException 取れなかったとき（メッセージは利用者向け） */
-    fun fetch(url: String): ByteArray {
-        var uri = runCatching { URI(url.trim()) }.getOrNull() ?: throw IllegalArgumentException("URL が正しくありません")
-        repeat(MAX_REDIRECTS + 1) {
-            check(uri)
-            val req = HttpRequest.newBuilder(uri)
-                .timeout(Duration.ofSeconds(20))
-                .header("User-Agent", "PlugWiki/1.0 (image import)")
-                .header("Accept", "image/png,image/jpeg,image/gif,image/webp")
-                .GET().build()
-            val res = try {
-                http.send(req, HttpResponse.BodyHandlers.ofInputStream())
-            } catch (e: Exception) {
-                throw IllegalArgumentException("画像を取得できませんでした: ${e.javaClass.simpleName}")
-            }
-            when (res.statusCode()) {
-                in 300..399 -> {
-                    res.body().close()
-                    val location = res.headers().firstValue("Location").orElse(null)
-                        ?: throw IllegalArgumentException("転送先が分かりません")
-                    uri = uri.resolve(location)
-                }
-                200 -> return res.body().use { input ->
-                    val out = ByteArrayOutputStream()
-                    val buf = ByteArray(16 * 1024)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        out.write(buf, 0, n)
-                        require(out.size() <= maxBytes) { "画像が大きすぎます（上限 ${maxBytes / 1024 / 1024} MB）" }
-                    }
-                    out.toByteArray()
-                }
-                else -> {
-                    res.body().close()
-                    throw IllegalArgumentException("画像を取得できませんでした（HTTP ${res.statusCode()}）")
-                }
-            }
-        }
-        throw IllegalArgumentException("転送が多すぎます")
-    }
-
-    private fun check(uri: URI) {
-        require(uri.scheme.equals("https", true) || (allowPrivate && uri.scheme.equals("http", true))) {
-            "https の URL だけ使えます（例: https://i.imgur.com/xxxx.png）"
-        }
-        val host = uri.host ?: throw IllegalArgumentException("URL が正しくありません")
-        if (allowPrivate) return
-        val addresses = runCatching { InetAddress.getAllByName(host) }.getOrNull()
-            ?: throw IllegalArgumentException("$host が見つかりません")
-        require(addresses.none(::isPrivate)) { "サーバー内部や LAN のアドレスからは取得できません" }
-    }
-
-    companion object {
-        private const val MAX_REDIRECTS = 3
-
-        /** localhost・LAN・リンクローカルなど、外から見えないアドレス */
-        fun isPrivate(a: InetAddress): Boolean = a.isAnyLocalAddress || a.isLoopbackAddress || a.isLinkLocalAddress ||
-            a.isSiteLocalAddress || a.isMulticastAddress ||
-            (a is Inet6Address && (a.address[0].toInt() and 0xFE) == 0xFC) || // fc00::/7（ユニークローカル）
-            (a is Inet4Address && (a.address[0].toInt() and 0xFF) == 100 && (a.address[1].toInt() and 0xC0) == 64) // 100.64.0.0/10
     }
 }

@@ -16,7 +16,6 @@ import net.kyori.adventure.text.format.TextDecoration
  * /vwiki revert <プレイヤー> [時間] [confirm] … その人が Web で書いた編集をまとめて戻す（plugwiki.admin。confirm なしは確認だけ）
  * /vwiki logout <プレイヤー> … その人の Web で編集する許可を全部やめる（plugwiki.admin）
  * /vwiki image  … /vwiki edit と同じ
- * /vwiki image <名前> <URL> … URL の画像を一時置き場に入れる（plugwiki.edit）
  */
 class PlugWikiCommand(private val plugin: PlugWikiVelocity) : SimpleCommand {
 
@@ -118,24 +117,12 @@ class PlugWikiCommand(private val plugin: PlugWikiVelocity) : SimpleCommand {
 
             "image" -> {
                 if (sender.getPermissionValue(EDIT) == com.velocitypowered.api.permission.Tristate.FALSE) return sender.sendMessage(NO_PERMISSION)
-                if (args.size == 1) return issueEditLink(sender)
-                val imageName = args.getOrNull(1)
-                val url = args.getOrNull(2)
-                if (imageName == null || url == null || args.size > 3) return sender.sendMessage(
-                    Component.text("使い方: /vwiki image <名前> <URL>（URL は imgur などの画像の直リンク）。編集画面へのコピー＆ペーストは /vwiki edit のリンクを開くとできます", NamedTextColor.RED),
-                )
-                val name = (sender as? com.velocitypowered.api.proxy.Player)?.username ?: "CONSOLE"
-                sender.sendMessage(Component.text("画像を取得しています…", NamedTextColor.GRAY))
-                plugin.addImage(imageName, url, name) { r ->
-                    var msg = Component.text(r.message, if (r.ok) NamedTextColor.GREEN else NamedTextColor.RED)
-                    r.url?.let { u ->
-                        msg = msg.append(Component.text(" [見る]", NamedTextColor.AQUA).clickEvent(ClickEvent.openUrl(u)))
-                    }
-                    sender.sendMessage(msg)
-                }
+                // 画像は Web の編集画面で上げる。/vwiki image は /vwiki edit と同じ
+                if (args.size > 1) sender.sendMessage(Component.text("ゲームから画像を入れるのはやめました。リンクを開いた編集画面で、画像をドラッグするか貼り付け（Ctrl+V）、または右クリック →「🖼 画像を貼る」でファイルを選んでください", NamedTextColor.YELLOW))
+                return issueEditLink(sender)
             }
 
-            else -> sender.sendMessage(Component.text("使い方: /vwiki [edit|image <名前> <URL>|status|downloads [sync]|reload|remote <status|reload|restart|update|rollback>|revert <プレイヤー>|logout <プレイヤー>]", NamedTextColor.RED))
+            else -> sender.sendMessage(Component.text("使い方: /vwiki [edit|status|downloads [sync]|reload|remote <status|reload|restart|update|rollback>|revert <プレイヤー>|logout <プレイヤー>]", NamedTextColor.RED))
         }
     }
 
@@ -170,7 +157,7 @@ class PlugWikiCommand(private val plugin: PlugWikiVelocity) : SimpleCommand {
         val subs = buildList {
             if (src.hasPermission(ADMIN)) addAll(listOf("status", "downloads", "reload", "remote", "revert", "logout"))
             // Velocity には default: true の仕組みが無いので、権限の設定が無い人（UNDEFINED）も使える
-            if (src.getPermissionValue(EDIT) != com.velocitypowered.api.permission.Tristate.FALSE) addAll(listOf("edit", "image"))
+            if (src.getPermissionValue(EDIT) != com.velocitypowered.api.permission.Tristate.FALSE) add("edit")
         }
         return subs.filter { it.startsWith(prefix) }
     }

@@ -444,7 +444,12 @@ internal suspend fun ApplicationCall.respondEditor(
             form(action = editUrl(path), method = FormMethod.post, classes = "editor") {
                 hiddenInput(name = "base") { value = current?.let(PageMetaStore::hash) ?: "new" }
                 div("editor-toolbar") {
-                    button(type = ButtonType.button, classes = "open-image-picker") { +"🖼 画像を貼る" }
+                    button(type = ButtonType.button, classes = "toggle-preview") {
+                        title = "出来上がりの見た目を右に出します（編集欄だけでも、ほぼ同じ見た目で書けます）"
+                        attributes["aria-pressed"] = "false"
+                        attributes["hidden"] = "hidden"
+                        +"👁 プレビュー"
+                    }
                     button(type = ButtonType.button, classes = "follow-caret") {
                         title = "左でカーソルのある所を、右のプレビューで追いかけて色を付けます"
                         attributes["aria-pressed"] = "true"
@@ -452,7 +457,7 @@ internal suspend fun ApplicationCall.respondEditor(
                     }
                     if (session != null) {
                         span("note paste-on") {
-                            +"${session.player} として編集中（${session.expiresAt.format(DATE_TIME)} まで）。画像はコピー＆ペースト（Ctrl+V）かドラッグで貼れます。"
+                            +"${session.player} として編集中（${session.expiresAt.format(DATE_TIME)} まで）。画像はドラッグ、貼り付け（Ctrl+V）、右クリック →「🖼 画像を貼る」でファイルから入れられます。"
                         }
                     }
                 }
@@ -472,20 +477,7 @@ internal suspend fun ApplicationCall.respondEditor(
                     }
                 }
             }
-            dialog("image-picker") {
-                id = "image-picker"
-                div("picker-head") {
-                    strong { +"画像を貼る" }
-                    button(type = ButtonType.button) { id = "image-picker-close"; +"閉じる" }
-                }
-                p("note") {
-                    +"マイクラで "
-                    code { +"/plugwiki image <名前> <URL>" }
-                    +" を実行すると、画像がここに入ります（${wiki.inbox().ttlHours} 時間で消えます）。URL は imgur などの画像の直リンク（https）。"
-                    +"貼った画像は、保存したときにページに保存されます。"
-                }
-                div { id = "image-picker-list" }
-            }
+            script(src = "/static/codemirror.js") { defer = true }
             script(src = "/static/editor.js") { defer = true }
             p("note") {
                 +"書き方は "

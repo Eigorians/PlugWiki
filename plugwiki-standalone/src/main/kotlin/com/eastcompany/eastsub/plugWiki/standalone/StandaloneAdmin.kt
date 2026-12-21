@@ -25,7 +25,8 @@ import java.util.jar.JarFile
 /**
  * 独立サーバーの管理（/plugwiki remote ...）。
  *
- * - restart / update / rollback はプロセスを終わらせるだけで、起動し直すのは systemd（Restart=always）に任せる
+ * - restart / update / rollback：systemd や起動スクリプト（start.bat / start.sh）の下で動いていれば、終了コード 75 で終わり、起動し直しは任せる。
+ *   そうでなければ（java -jar で直に起動したときなど）、同じ起動のしかたで新しいプロセスを立ち上げてから終わる（relaunch）
  * - update は GitHub の公式のリリースから PlugWiki-Standalone.jar を取り、GitHub が出す SHA-256 と合うときだけ入れ替える。
  *   API キーを知っている人でも、公式のリリース以外のプログラムは入れられない
  * - 入れ替える前の jar は `<名前>.old.jar` に残し、rollback で戻せる
@@ -46,6 +47,8 @@ internal class StandaloneAdmin(
     private val exitDelayMillis: Long = 1000,
     /** 起動してからの時間（ミリ秒） */
     private val uptimeMillis: () -> Long = { ManagementFactory.getRuntimeMXBean().uptime },
+    /** 見張り役がいないときに、自分で新しいプロセスを立ち上げる。できなければ null（テストなど） */
+    private val relaunch: (() -> Unit)? = null,
 ) : RemoteAdmin {
 
     private val http = HttpClient.newBuilder()
@@ -82,8 +85,11 @@ internal class StandaloneAdmin(
             add("前の版 v${jarVersion(it) ?: "?"} が残っています（remote rollback で戻せます）")
         }
         add(
-            if (supervised()) "起動し直し: systemd などが起動し直します（restart / update / rollback が使えます）"
-            else "systemd で動いていないので、restart / update / rollback は使えません（ほかの仕組みで起動し直すなら PLUGWIKI_SUPERVISED=true）",
+            when {
+                supervised() -> "起動し直し: systemd や起動スクリプトが起動し直します（restart / update / rollback が使えます）"
+                relaunch != null -> "起動し直し: 見張り役がいないので、自分で新しいプロセスを立ち上げてから終わります（restart / update / rollback が使えます）"
+                else -> "systemd で動いていないので、restart / update / rollback は使えません（ほかの仕組みで起動し直すなら PLUGWIKI_SUPERVISED=true）"
+            },
         )
     }
 
@@ -200,7 +206,7 @@ internal class StandaloneAdmin(
     }
 
     private fun requireSupervised() {
-        if (!supervised()) {
+        if (!supervised() && relaunch == null) {
             throw IllegalStateException("systemd で動いていないので、止めると止まったままになります。systemd で動かすか、ほかの仕組みで起動し直すなら PLUGWIKI_SUPERVISED=true にしてください")
         }
     }
@@ -213,8 +219,18 @@ internal class StandaloneAdmin(
         stopping = true
         Thread({
             Thread.sleep(exitDelayMillis)
-            log.info("終わります（{}）。systemd などが起動し直します", reason)
-            exit(EXIT_RESTART)
+            if (supervised()) {
+                log.info("終わります（{}）。systemd や起動スクリプトが起動し直します", reason)
+                exit(EXIT_RESTART)
+            } else {
+                val ok = runCatching { relaunch!!() }.onFailure { log.error("新しいプロセスを立ち上げられませんでした。止めずに動き続けます", it) }.isSuccess
+                if (ok) {
+                    log.info("終わります（{}）。新しいプロセスが、このプロセスが終わるのを待ってから起動します", reason)
+                    exit(0)
+                } else {
+                    stopping = false
+                }
+            }
         }, "PlugWiki-exit").apply { isDaemon = false }.start()
     }
 

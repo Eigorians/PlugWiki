@@ -35,27 +35,7 @@ class ImageTest {
         WikiConfig(pagesDir = Files.createTempDirectory("plugwiki-img").resolve("pages"), apiKey = "key", port = port, host = "127.0.0.1",
             publicUrl = "https://wiki.example.com", mcEmoji = false),
         log,
-    ).also { it.imageFetcher = ImageFetcher(5L * 1024 * 1024, allowPrivate = true) }
-
-    /** 画像を返すだけの小さな HTTP サーバー（/a.png, /b.png, /text.png） */
-    private fun <T> withImageServer(block: (String) -> T): T {
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        val bodies = mapOf("/a.png" to png(1), "/b.png" to png(2), "/text.png" to "hello".toByteArray())
-        server.createContext("/") { ex ->
-            val body = bodies[ex.requestURI.path]
-            if (body == null) ex.sendResponseHeaders(404, -1) else {
-                ex.sendResponseHeaders(200, body.size.toLong())
-                ex.responseBody.use { it.write(body) }
-            }
-            ex.close()
-        }
-        server.start()
-        try {
-            return block("http://127.0.0.1:${server.address.port}")
-        } finally {
-            server.stop(0)
-        }
-    }
+    )
 
     @Test
     fun sizeSyntax() {
@@ -75,16 +55,6 @@ class ImageTest {
         assertNull(ImageSize.parse("x|0"))
         assertNull(ImageSize.parse("x|150%"))
         assertEquals(ImageSize("x", 30, true, null), ImageSize.parse("x | 30 %"))
-    }
-
-    @Test
-    fun fetcherRefusesPrivateAddresses() {
-        val f = ImageFetcher(1024)
-        assertContains(runCatching { f.fetch("http://example.com/a.png") }.exceptionOrNull()!!.message!!, "https")
-        assertContains(runCatching { f.fetch("https://127.0.0.1/a.png") }.exceptionOrNull()!!.message!!, "LAN")
-        assertContains(runCatching { f.fetch("https://localhost/a.png") }.exceptionOrNull()!!.message!!, "LAN")
-        assertContains(runCatching { f.fetch("https://192.168.1.2/a.png") }.exceptionOrNull()!!.message!!, "LAN")
-        assertContains(runCatching { f.fetch("https://[::1]/a.png") }.exceptionOrNull()!!.message!!, "LAN")
     }
 
     @Test
@@ -113,13 +83,9 @@ class ImageTest {
     }
 
     @Test
-    fun applyStoresInboxImagesAsPageFiles() = withImageServer { base ->
+    fun applyStoresInboxImagesAsPageFiles() {
         val w = wiki()
-        val r = w.addImage("ボール", "$base/a.png", "Steve")
-        assertTrue(r.ok, r.message)
-        assertEquals("https://wiki.example.com/inbox/Steve/%E3%83%9C%E3%83%BC%E3%83%AB.png", r.url)
-        assertFalse(w.addImage("文字", "$base/text.png", "Steve").ok)
-        assertFalse(w.addImage("無い", "$base/none.png", "Steve").ok)
+        w.inbox().add(png(1), "Steve", "ボール", ImageInbox.PASTED)
         val entry = w.inbox().list().single()
 
         // 同じ名前の別の画像がページに既にあれば、番号を付けて分ける
@@ -141,16 +107,13 @@ class ImageTest {
     }
 
     @Test
-    fun editorAndInboxApi() = withImageServer { base ->
+    fun editorAndInboxApi() {
         testApplication {
             val w = wiki()
             application { wikiModule(w) }
-            assertTrue(w.addImage("赤", "$base/a.png", "Steve").ok)
-            assertTrue(w.addImage("青", "$base/b.png", "Alex").ok)
+            w.inbox().add(png(1), "Steve", "赤", "test")
+            w.inbox().add(png(2), "Alex", "青", "test")
 
-            val list = client.get("/api/inbox").bodyAsText()
-            assertContains(list, "\"player\":\"Steve\"")
-            assertContains(list, "\"player\":\"Alex\"")
             val img = client.get("/inbox/Steve/%E8%B5%A4.png")
             assertEquals(HttpStatusCode.OK, img.status)
             assertContentEquals(png(1), img.readRawBytes())
@@ -160,7 +123,8 @@ class ImageTest {
             val cookie = w.sessionCookie("Steve")
             val editor = client.get("/edit/P/x") { header(HttpHeaders.Cookie, cookie) }.bodyAsText()
             assertContains(editor, "/static/editor.js")
-            assertContains(editor, "id=\"image-picker\"")
+            assertFalse(editor.contains("image-picker"), "ゲームから入れた画像を選ぶ画面は無い")
+            assertEquals(HttpStatusCode.NotFound, client.get("/api/inbox").status)
             assertContains(editor, "id=\"editor-preview\"")
             assertEquals(HttpStatusCode.OK, client.get("/static/editor.js").status)
 
@@ -181,25 +145,6 @@ class ImageTest {
                 append("base", "new"); append("text", "# x\n![赤](/inbox/Steve/%E8%B5%A4.png)")
             }) { header(HttpHeaders.Cookie, cookie) }
             assertContains(assertNotNull(w.getPage("P/x")), "/files/")
-        }
-    }
-
-    @Test
-    fun relayAddsImageOnMain() = withImageServer { base ->
-        val port = ServerSocket(0).use { it.localPort }
-        val main = wiki(port).also { it.start() }
-        val node = PlugWikiNode(
-            WikiConfig(mode = WikiConfig.Mode.RELAY, relayUrl = "http://127.0.0.1:$port", apiKey = "key",
-                pagesDir = Files.createTempDirectory("plugwiki-relay"), mcEmoji = false),
-            log,
-        )
-        node.start()
-        try {
-            val r = node.addImage("リレー", "$base/a.png", "Alex")
-            assertTrue(r.ok, r.message)
-            assertEquals("Alex", main.inbox().list().single().player)
-        } finally {
-            node.stop(); main.stop()
         }
     }
 }

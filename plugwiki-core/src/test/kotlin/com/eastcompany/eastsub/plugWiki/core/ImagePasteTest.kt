@@ -133,11 +133,9 @@ class ImagePasteTest {
         val url = Json.parseToJsonElement(res.bodyAsText()).jsonObject["url"]!!.jsonPrimitive.content
         assertTrue(url.startsWith("/inbox/Steve/"))
 
-        // 保存するまでは、許可のある人にしか見えない。一覧にも出さない
+        // 保存するまでは、許可のある人にしか見えない
         assertEquals(HttpStatusCode.NotFound, c.get(url).status)
         assertEquals(HttpStatusCode.OK, c.get(url) { header(HttpHeaders.Cookie, cookie) }.status)
-        val list = c.get("/api/inbox").bodyAsText()
-        assertFalse(list.contains(url), list.take(400))
 
         // 保存すると、すぐページに反映され、画像はページのファイルになる
         val saved = c.submitForm("/edit/テスト", parameters { append("text", "# テスト\n\n![画像]($url)\n"); append("base", "new") }) {

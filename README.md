@@ -52,6 +52,7 @@ Wiki を Paper の外で、別のプロセス（独立サーバー）として�
 
 1. **Wiki 本体**：リリースの `PlugWiki-Standalone.jar`（または `./gradlew :plugwiki-standalone:shadowJar` で作る `plugwiki-standalone/build/libs/PlugWiki-Standalone.jar`）を置き、`java -Xmx1g -XX:ActiveProcessorCount=2 -jar PlugWiki-Standalone.jar` で起動します。
    - メモリは 1GB（`-Xmx1g`）、CPU は 2 コア分（`-XX:ActiveProcessorCount=2`）を目安にします。
+   - 起動スクリプトもあります：Windows は [`start.bat`](plugwiki-standalone/scripts/start.bat)、Linux は [`start.sh`](plugwiki-standalone/scripts/start.sh)。jar と同じフォルダーに置いて起動します（メモリ 1GB、CPU 2 コア分）。下の `remote restart` / `update` / `rollback` で終わると、スクリプトが起動し直します。
    - 設定は、起動した場所の `plugwiki.properties` に書きます。初回起動時に、書ける項目の説明つきの雛形ができます。API キーが空なら、作って書き足します。環境変数でも同じ名前で書けて、両方にあればファイルが勝ちます（`PLUGWIKI_CONFIG` でファイルの場所を変えられます）。
    - データは、今の `plugins/PlugWiki/` の `pages` と `files` を、`PLUGWIKI_DIR` と `PLUGWIKI_FILES_DIR` で指した場所に移します。
 2. **Paper 側**：PlugWiki の `config.yml` を `mode: relay` にし、`relay-url` に Wiki 本体の URL（例: `http://127.0.0.1:8090`）、`api-key` に Wiki 本体の `PLUGWIKI_API_KEY` を書きます。プラグインからのページと `/wiki edit` のリンクは、Wiki 本体に送られます。
@@ -88,12 +89,14 @@ WantedBy=multi-user.target
 |:--|:--|
 | `/plugwiki remote status` | 版、動いている時間、メモリ、ページ数、最新のリリース、前の版が残っているか |
 | `/plugwiki remote reload` | `plugwiki.properties` を読み直し、Web サーバーだけを立ち上げ直す（プロセスは止めない。数秒） |
-| `/plugwiki remote restart` | プロセスを終わらせ、systemd に起動し直してもらう |
+| `/plugwiki remote restart` | 起動し直す（下の「起動し直すしくみ」） |
 | `/plugwiki remote update` | GitHub の最新のリリースの `PlugWiki-Standalone.jar` に入れ替えて、起動し直す |
 | `/plugwiki remote rollback` | 1 つ前の jar（`PlugWiki-Standalone.old.jar`）に戻して、起動し直す。もう一度すると戻した先から戻る |
 
 - `update` は、`a-server-dev/PlugWiki`（`PLUGWIKI_UPDATE_REPO` で変えられる）の最新のリリースだけを取り、GitHub が出す SHA-256 と合うときだけ入れ替えます。API キーを知っている人でも、公式のリリース以外のプログラムは入れられません。リリース前の版を試すときは、jar を手で置いて `remote restart` します。
-- `restart` / `update` / `rollback` は、systemd で動いているときだけ使えます（止めると止まったままになるため）。Docker の restart などで起動し直すなら、`PLUGWIKI_SUPERVISED=true` にします。起動して 1 分たつまでは断ります（起動し直しのくり返しを防ぐ）。
+- 起動し直すしくみ：どの起動のしかたでも、`restart` / `update` / `rollback` が使えます。起動して 1 分たつまでは断ります（起動し直しのくり返しを防ぐ）。
+  - systemd、起動スクリプト（`start.bat` / `start.sh`）、`PLUGWIKI_SUPERVISED=true`（Docker の restart など）のときは、終了コード 75 で終わり、そちらに起動し直してもらいます。
+  - それ以外（`java -jar` で直に起動したときなど）は、同じ java、同じ引数（`-Xmx` など）、同じ jar で新しいプロセスを立ち上げてから終わります。新しいプロセスは、前のプロセスが終わってポートが空くのを待ってから起動します。
 - 1 つの jar で動いていないとき（`installDist` や `gradlew run`）は、`update` と `rollback` は使えません。
 - Paper / Velocity の中で動く Wiki には効きません。そちらは `/plugwiki reload` を使います。
 
@@ -284,9 +287,9 @@ Web で編集するには、まずマイクラで `/wiki edit`（プロキシで
 | リアルタイムのページ（`putPage` で送ったもの） | できない | いつも上書き |
 | 人が作ったページ | できる | — |
 
-編集画面は左が本文、右がプレビューです。許可のあるブラウザーでは、画像を本文にコピー＆ペースト（またはドラッグ）で貼れます。貼った画像はプレイヤーの名前で一時置き場に入り、保存するまでは許可のある人にしか見えません。保存しなければ 1 日で消えます。大きい画像はブラウザー側で縮小してから送り、1 人 1 時間 60 枚・一時置き場は 1 人 20 枚までに抑えます。一時置き場の場所は `image-inbox-dir` で変えられます（容量に余裕のある HDD がおすすめ）。
+編集画面は、プレビューに近い見た目で書ける編集欄です（見出し・色・大きさ・表・画像・部品などが、その見た目で出ます。記号は薄く残ります）。出来上がりは「👁 プレビュー」で右に出せます。許可のあるブラウザーでは、画像を本文にコピー＆ペースト（またはドラッグ）で貼れます。貼った画像は `画像-<プレイヤー>-<番号>` という名前で一時置き場に入り、保存するまでは許可のある人にしか見えません。保存しなければ 1 日で消えます。保存したあとでも、どのページでも使われなくなってから 1 日たつと消えます（今のページの本文だけを見るので、編集記録で古い版に戻しても、消えた画像は出ません。プラグインやゲームから入れた画像は消しません）。大きい画像はブラウザー側で縮小してから送り、1 人 1 時間 60 枚・一時置き場は 1 人 20 枚までに抑えます。一時置き場の場所は `image-inbox-dir` で変えられます（容量に余裕のある HDD がおすすめ）。
 
-予備として、マイクラで `/plugwiki image <名前> <URL>`（imgur などの https の直リンク）を実行して一時置き場（プレイヤーごとのフォルダ、24 時間で消える）に入れ、編集画面の「画像を貼る」（本文の右クリックでも出る）からプレイヤーごとの一覧で選んで貼ります。プレビューの画像を左右にドラッグすると、大きさ（`![説明|200](...)`）が変わります。保存すると、使った画像が `/files/<ページ名>/<名前>.png` に保存されます。サーバーは URL から画像を取るので、https・公開アドレスだけを受け付けます（localhost や LAN には取りに行きません）。
+画像は、編集欄にドラッグするか、貼り付け（Ctrl+V）、または右クリック →「🖼 画像を貼る」でパソコンのファイルを選んで入れます（ゲームから URL で入れる仕組みは、やめました）。プレビューの画像を左右にドラッグすると、大きさ（`![説明|200](...)`）が変わります。保存すると、使った画像が `/files/<ページ名>/<名前>.png` に保存されます。
 
 ページの「編集記録」で、誰がいつ編集したかを見られます。AI は `GET /api/human-edits?root=<階層>` で人の編集を見つけ、プラグインの `wiki/*.md` に取り込みます（指示書に手順があります）。
 
@@ -365,8 +368,6 @@ ln -s /srv/minecraft/resourcepacks plugins/PlugWiki/resourcepacks
 | GET | `/download/PlugWikiClient.java` | 各プラグインにコピーする送信用のソース |
 | GET | `/api/human-edits?root=<階層>` | 人が編集して、プラグインがまだ取り込んでいない説明ページ |
 | GET | `/api/history/<ページ名>` | ページの編集記録 |
-| GET | `/api/inbox` | 一時置き場の画像（`player` / `name` / `url` / `at`、新しい順） |
-| POST | `/api/images` | 一時置き場に画像を入れる（要キー。JSON `name` / `url` / `by`。中継モードのサーバーが使う） |
 | GET | `/api/ai-guide/version` | 指示書と PlugWikiClient.java の今の版（AI が手元の指示書が最新か確かめる） |
 | GET | `/download/plugwiki-api.jar` | 他プラグイン用の API の jar |
 | GET | `/ai` | AI に貼る案内文（コピーボタン付き）。AI はこの文に従って、下の全文を curl で取る |
@@ -394,7 +395,6 @@ Windows の curl は、コマンドラインに直接書いた日本語を Shift
 | `/plugwiki downloads sync` | `plugwiki.admin` | GitHub が最新か今すぐ確かめて、古いものを上げ直す（「GitHub から配る」） |
 | `/plugwiki reload` | `plugwiki.admin` | config.yml を読み直して再起動 |
 | `/plugwiki edit`（`/plugwiki image` も同じ） | `plugwiki.edit`（初期値: 全員） | Web で編集できるようにするリンクを出す。開いたブラウザーでは 7 日間、保存がそのまま自分の名前で反映され、画像もコピー＆ペーストで貼れる |
-| `/plugwiki image <名前> <URL>` | `plugwiki.edit`（初期値: 全員） | URL の画像を一時置き場に入れる（編集画面の「画像を貼る」で選べる） |
 | `/plugwiki logout <プレイヤー>` | `plugwiki.admin` | その人の Web で編集する許可を、どのブラウザーの分もすべてやめる |
 | `/plugwiki revert <プレイヤー> [時間] [confirm]` | `plugwiki.admin` | その人が Web で書いた編集（時間を省くと 24 時間以内）をまとめて戻す。`confirm` なしは、戻す・消す・そのままのページの一覧を見せるだけ |
 

@@ -3,6 +3,7 @@ package com.eastcompany.eastsub.plugWiki.standalone
 import com.eastcompany.eastsub.plugWiki.core.PlugWikiCore
 import com.eastcompany.eastsub.plugWiki.core.WikiConfig
 import org.slf4j.LoggerFactory
+import java.lang.management.ManagementFactory
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.SecureRandom
@@ -21,6 +22,7 @@ import kotlin.system.exitProcess
 fun main() {
     val log = LoggerFactory.getLogger("PlugWiki")
     val env = System.getenv()
+    waitForOldProcess(env, log)
     val file = StandaloneConfig.file(env)
     StandaloneConfig.writeTemplate(file)
 
@@ -63,12 +65,41 @@ fun main() {
         settings = { System.getenv() + StandaloneConfig.values(env, file) },
         jar = jar,
         version = version,
+        relaunch = jar?.let { j -> { relaunch(j, log) } },
     )
     log.info("PlugWiki 独立サーバー v{}（設定: {}）", version, file.toAbsolutePath())
     wiki.start()
     Runtime.getRuntime().addShutdownHook(Thread { wiki.stop() })
     Thread.currentThread().join()
 }
+
+/** 起動し直しで立ち上げた新しいプロセスは、前のプロセスが終わる（ポートを空ける）まで待つ */
+private fun waitForOldProcess(env: Map<String, String>, log: org.slf4j.Logger) {
+    val pid = env[WAIT_PID]?.toLongOrNull() ?: return
+    val old = ProcessHandle.of(pid).orElse(null) ?: return
+    log.info("前のプロセス（{}）が終わるのを待っています", pid)
+    runCatching { old.onExit().get(60, java.util.concurrent.TimeUnit.SECONDS) }
+        .onFailure { log.warn("前のプロセス（{}）が 60 秒たっても終わりません。このまま起動します", pid) }
+}
+
+/**
+ * 同じ java、同じ JVM の引数（-Xmx など）、同じ jar で、新しいプロセスを立ち上げる。
+ * 入出力はこのプロセスのものを引き継ぐ（同じ窓・同じログに出る）。jar を入れ替えたあとなら、新しい jar で起動する
+ */
+private fun relaunch(jar: Path, log: org.slf4j.Logger) {
+    val java = ProcessHandle.current().info().command().orElse(null)
+        ?: Path.of(System.getProperty("java.home"), "bin", "java").toString()
+    val jvmArgs = ManagementFactory.getRuntimeMXBean().inputArguments
+    val cmd = listOf(java) + jvmArgs + listOf("-jar", jar.toAbsolutePath().toString())
+    ProcessBuilder(cmd)
+        .directory(Path.of("").toAbsolutePath().toFile())
+        .inheritIO()
+        .also { it.environment()[WAIT_PID] = ProcessHandle.current().pid().toString() }
+        .start()
+    log.info("新しいプロセスを立ち上げました: {}", cmd.joinToString(" "))
+}
+
+private const val WAIT_PID = "PLUGWIKI_WAIT_PID"
 
 /** 1 つにまとめた jar（PlugWiki-Standalone.jar）で動いていれば、その場所 */
 private fun ownJar(): Path? = runCatching {

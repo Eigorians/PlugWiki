@@ -143,7 +143,8 @@ internal object StandaloneConfig {
 
         # /plugwiki remote update で取りに行く GitHub のリポジトリ
         #PLUGWIKI_UPDATE_REPO=a-server-dev/PlugWiki
-        # systemd を使わずに、ほかの仕組み（Docker の restart など）で起動し直してもらうなら true（restart と update が使えるようになる）
+        # ほかの仕組み（Docker の restart など）が、終了コード 75 で起動し直してくれるなら true。
+        # 書かなくても restart / update / rollback は使える（systemd でも起動スクリプトでもないときは、自分で新しいプロセスを立ち上げる）
         #PLUGWIKI_SUPERVISED=false
     """.trimIndent() + "\n"
 }

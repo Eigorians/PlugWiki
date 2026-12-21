@@ -121,15 +121,6 @@ class PlugWikiVelocity @Inject constructor(
         }).schedule()
     }
 
-    /** /vwiki image <名前> <URL>：URL から画像を取るので、別スレッドで実行する */
-    fun addImage(name: String, url: String, by: String, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.ImageResult) -> Unit) {
-        proxy.scheduler.buildTask(this, Runnable {
-            val result = wiki.addImage(name, url, by)
-            if (result.ok) logger.info("{} が Wiki の一時置き場に画像「{}」を入れました: {}", by, name, url)
-            done(result)
-        }).schedule()
-    }
-
     private fun saveDefaultConfig() {
         if (Files.exists(configFile)) return
         Files.createDirectories(dataDir)
