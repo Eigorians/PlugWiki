@@ -115,6 +115,30 @@ WantedBy=multi-user.target
 
 1 行目の `# 見出し` がページのタイトルになります。`#contents` だけの行で目次、`#region` 〜 `#endregion` で折りたたみになります（どちらも atwiki と同じ書き方）。記法の詳細は Wiki 内の「記法ガイド」ページを見てください。
 
+## Atom フィード（更新の通知）
+
+Wiki の更新を WikiNotify などに知らせるための Atom 1.0 フィードを配信します。
+
+- エンドポイント: `GET /feed.xml`（別名 `GET /rss10.xml`。同じ内容を返す。WikiNotify など、既定のパスが `<Wiki の URL>/rss10.xml` のクライアントでも、Wiki の URL だけで動くように）
+- 認証は不要。通常のページと同じ IP ごとの回数制限（`rate-limit-per-minute`）がかかる
+- 更新日時が新しいページのうち、最大 50 ページを新しい順に返す
+- 各エントリー: ページのタイトル、公開 URL（`/pages/...`）、最終更新日時、本文の先頭 2000 文字までの抜粋（Markdown のまま。省略時は `…` を付ける）
+- `_` で始まる特別なページ（`_menu`、`_parts` など）は含まない
+- ページの削除は通知しない（削除に対応するイベントや更新は出ない）
+- `<id>` はページの URL で固定。本文を編集すると `<updated>` だけが新しくなるので、クライアントは同じページの更新として扱える
+
+WikiNotify の設定例:
+
+```yaml
+wikis:
+  plugwiki:
+    enabled: true
+    url: "https://wiki.example.com/"
+    rss-url: "https://wiki.example.com/feed.xml"
+    # WikiHelper はまだ PlugWiki のページに対応していないので、/wikisync は送らない
+    wikisync: false
+```
+
 ## atwiki の記事メニューを取り込む
 
 `config.yml` に atwiki のメニュー用ページの URL を書くと、記事メニューを定期的に取得して `_menu.md` に書き込みます。

@@ -109,6 +109,9 @@ internal fun Application.wikiModule(wiki: PlugWikiCore) {
 
         get("/list") { call.respondPageList(wiki) }
 
+        get(Feed.PATH) { call.respondFeed(wiki) }
+        get(Feed.ALIAS_PATH) { call.respondFeed(wiki) }
+
         // ---- 編集（ゲーム内の /plugwiki edit のリンクで許可を受けたブラウザーだけが保存できる） ----
         get("/edit/{path...}") {
             val path = call.pagePathOrNull() ?: return@get call.respond(HttpStatusCode.BadRequest, "不正なページ名です")
