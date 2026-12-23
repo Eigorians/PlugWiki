@@ -425,7 +425,7 @@ public final class PlugWikiClient implements AutoCloseable {
 
     // ---- 画面（Wiki の /app/<名前>/ に、プラグインの画面を出す。PlugWiki 1.2.3 から） ----
 
-    /** 画面を見ている人（ゲームの /wiki edit のリンクを開いたブラウザーだけ）。admin は plugwiki.admin を持っているか */
+    /** 画面を見ている人（ゲームの /wiki login のリンクを開いたブラウザーだけ）。admin は plugwiki.admin を持っているか */
     public record Viewer(String name, java.util.UUID uuid, boolean admin) {}
 
     /** 画面へのアクセス。path は /app/名前 より後ろ（"/" で始まる）。viewer は分からなければ null */

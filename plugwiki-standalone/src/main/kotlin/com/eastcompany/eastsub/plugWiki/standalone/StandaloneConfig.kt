@@ -139,7 +139,7 @@ internal object StandaloneConfig {
         #PLUGWIKI_ATWIKI_MENU_INTERVAL=5
         #PLUGWIKI_EDIT_SESSION_DAYS=7
 
-        # Web で管理者として扱う人。ふつうは書かなくてよい（/wiki edit のリンクを出したサーバーで
+        # Web で管理者として扱う人。ふつうは書かなくてよい（/wiki login のリンクを出したサーバーで
         # plugwiki.admin を持っている人が、自動で管理者になる）。つながるサーバーがないときの予備（, 区切り）
         #PLUGWIKI_ADMINS=
 

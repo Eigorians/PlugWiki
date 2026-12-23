@@ -117,7 +117,7 @@ class PlugWikiNode(config: WikiConfig, private val log: Logger) : PlugWikiApi {
     /** ゲーム内に出す文 */
     fun revertLines(r: PlugWikiCore.RevertResult): List<String> = RevertJson.lines(r)
 
-    /** `/plugwiki edit`：Web で編集する許可のリンクを作る（中継モードは通信するので、メインスレッドで呼ばない） */
+    /** `/plugwiki login`：Web で編集する許可のリンクを作る（中継モードは通信するので、メインスレッドで呼ばない） */
     fun issueEditLink(by: String, admin: Boolean = false, uuid: java.util.UUID? = null): PlugWikiCore.ImageResult = when (val w = current) {
         is PlugWikiCore -> w.issueEditLink(by, admin, uuid)
         is RelayWiki -> w.issueEditLink(by, admin, uuid)

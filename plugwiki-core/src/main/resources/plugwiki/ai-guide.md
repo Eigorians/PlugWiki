@@ -193,7 +193,7 @@ Wiki（`{{WIKI_URL}}` の指示書・`/api/...`・ページ）を、依頼のた
 - 本文の `{{root}}` は root に置き換わる。ページ同士のリンクは `[[遊び方>{{root}}/遊び方]]`（コマンドのページは `[[/shop>commands/{{root}}/shop]]`）、画像は `![ボール](/files/{{root}}/images/ball.png)` と書く
 - トップページ（`wiki/index.md`）には `#ls({{root}})` を書くと、プラグインの全ページへのリンクが自動で並ぶ
 - 中身が前回と同じなら Wiki には書き込まれない（起動のたびに「最近更新されたページ」に出ることはない）
-- Wiki ではプレイヤーもページを編集できる（ゲーム内の `/wiki edit` のリンクで許可を受けたブラウザーから。編集記録にマイクラの名前が残る）。人が編集した説明ページは、プラグインが送っても上書きされない（人の編集が優先）
+- Wiki ではプレイヤーもページを編集できる（ゲーム内の `/wiki login` のリンクで許可を受けたブラウザーから。編集記録にマイクラの名前が残る）。人が編集した説明ページは、プラグインが送っても上書きされない（人の編集が優先）
 - 説明のページを直すときは、このファイルを直す。その前に、必ず「人の編集を取り込む」の節に従う
 
 ### 人の編集を取り込む
@@ -329,7 +329,7 @@ wiki.registerApp("shop", new PlugWikiClient.App() {
 
 - 名前は英数字と `_` `-` だけ（32 文字まで）。プラグイン名を小文字にしたもの（`shop`、`smartchat`）を使うとぶつからない。画面が 2 つ以上あるなら、1 つの名前の下でパスを分ける（`/app/shop/admin`）
 - `req.path()` は `/app/名前` より後ろ（`/`、`/api/items`）。`req.params()` でクエリとフォームの中身、`req.bodyText()` で JSON などの本文が取れる
-- **見ている人**：`req.viewer()`（WebSocket は `s.viewer()`）に、名前・UUID・管理者か（`admin`。ゲームで `plugwiki.admin` を持っている）が入る。ゲームで `/wiki edit` のリンクを開いたブラウザーだけで、それ以外は `null`。書き換え・購入など人によって許すことを変える操作は、必ず viewer で確かめる（画面の JavaScript から送られてくる名前は信じない）
+- **見ている人**：`req.viewer()`（WebSocket は `s.viewer()`）に、名前・UUID・管理者か（`admin`。ゲームで `plugwiki.admin` を持っている）が入る。ゲームで `/wiki login` のリンクを開いたブラウザーだけで、それ以外は `null`。書き換え・購入など人によって許すことを変える操作は、必ず viewer で確かめる（画面の JavaScript から送られてくる名前は信じない）
 - **URL は相対パスで書く**：`fetch("api/items")`、`<link href="style.css">`、`<form action="buy">`、`new WebSocket(new URL("live", location.href).href.replace(/^http/, "ws"))`。`/` で始めると Wiki の一番上を指し、見ている人が分からなくなる
 - **画面は Wiki から切り離して出る**（sandbox）。クッキー・localStorage・sessionStorage は使えない（覚えておくものはプラグインが持ち、人は viewer の UUID で見分ける）。答えの `Set-Cookie` は Wiki が外す。画面の JavaScript から Wiki のページやログインには触れない。外部の CDN のスクリプトや画像、`alert`/`confirm`、新しいタブで開く、ダウンロードは使える
 - **スレッド**：`handle` と `onSocket`・`onMessage` は PlugWiki のスレッドから呼ばれる。プレイヤー・ワールド・インベントリに触るときは `Bukkit.getScheduler().runTask` でメインスレッドへ渡す。`handle` は 30 秒以内に返す（ゲームの処理を待つなら `callSyncMethod(...).get(5, SECONDS)` など）。`s.send` はどのスレッドから呼んでもよい

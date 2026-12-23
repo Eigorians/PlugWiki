@@ -116,7 +116,7 @@ class PlugWikiVelocity @Inject constructor(
         }).schedule()
     }
 
-    /** /vwiki edit：Web で編集する許可のリンク（中継モードは通信するので、別スレッドで） */
+    /** /vwiki login：Web で編集する許可のリンク（中継モードは通信するので、別スレッドで） */
     fun issueEditLink(by: String, admin: Boolean, uuid: java.util.UUID, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.ImageResult) -> Unit) {
         proxy.scheduler.buildTask(this, Runnable {
             val result = wiki.issueEditLink(by, admin, uuid)

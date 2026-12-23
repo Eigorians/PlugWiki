@@ -407,7 +407,7 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
 
     internal fun inbox(): ImageInbox = inbox
 
-    /** Web で編集してよい人（ゲーム内の `/plugwiki edit` で出すリンクで許可する。許可は再起動しても続く） */
+    /** Web で編集してよい人（ゲーム内の `/plugwiki login` で出すリンクで許可する。許可は再起動しても続く） */
     internal val editAccess = EditAccess(
         java.time.Duration.ofDays(config.editSessionDays.coerceIn(1, 365).toLong()),
         config.pagesDir.toAbsolutePath().normalize().resolve(".plugwiki").resolve("sessions.json"),
@@ -418,7 +418,7 @@ class PlugWikiCore(config: WikiConfig, internal val log: Logger) : PlugWikiApi {
     data class ImageResult(val ok: Boolean, val message: String, val url: String? = null)
 
     /**
-     * ゲーム内の `/plugwiki edit`（`/plugwiki image` も同じ）。開くとそのブラウザーで Web から編集できるようになるリンクを作る。
+     * ゲーム内の `/plugwiki login`（`/plugwiki image` も同じ）。開くとそのブラウザーで Web から編集できるようになるリンクを作る。
      * リンクは 1 回だけ使え、すぐ切れる
      */
     fun issueEditLink(by: String, admin: Boolean = false, uuid: java.util.UUID? = null): ImageResult = try {

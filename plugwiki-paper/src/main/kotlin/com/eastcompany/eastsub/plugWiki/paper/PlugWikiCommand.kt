@@ -13,10 +13,10 @@ import net.kyori.adventure.text.format.TextDecoration
  * /plugwiki downloads … 配っている zip（putDownload で置かれたもの）と、どこから配っているか（plugwiki.admin）
  * /plugwiki reload   … config.yml を読み直して再起動（plugwiki.admin）
  * /plugwiki remote <status|reload|restart|update|rollback> … メインの Wiki が独立サーバーなら、状態を見る・読み直す・起動し直す・最新のリリースに替える・1 つ前に戻す（plugwiki.admin）
- * /plugwiki edit    … Web で編集できるようにするリンクを出す。開いたブラウザーで、保存がそのまま自分の名前で反映される（plugwiki.edit）
+ * /plugwiki login   … Web で編集できるようにするリンクを出す。開いたブラウザーで、保存がそのまま自分の名前で反映される（plugwiki.edit）
  * /plugwiki revert <プレイヤー> [時間] [confirm] … その人が Web で書いた編集をまとめて戻す（plugwiki.admin。confirm なしは確認だけ）
  * /plugwiki logout <プレイヤー> … その人の Web で編集する許可を全部やめる（plugwiki.admin）
- * /plugwiki image   … /plugwiki edit と同じ
+ * /plugwiki image   … /plugwiki login と同じ（前の名前の edit も）
  */
 class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
 
@@ -73,13 +73,13 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
                 }
             }
 
-            "edit" -> {
+            "login", "edit" -> { // edit は前の名前
                 if (!sender.hasPermission(EDIT)) return noPermission(source)
                 issueEditLink(sender)
             }
 
             "apply" -> sender.sendMessage(
-                Component.text("下書きの反映（apply）は要らなくなりました。/wiki edit のリンクを開くと、Web で保存した内容がそのまま反映されます", NamedTextColor.YELLOW),
+                Component.text("下書きの反映（apply）は要らなくなりました。/wiki login のリンクを開くと、Web で保存した内容がそのまま反映されます", NamedTextColor.YELLOW),
             )
 
             "logout" -> {
@@ -116,12 +116,12 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
 
             "image" -> {
                 if (!sender.hasPermission(EDIT)) return noPermission(source)
-                // 画像は Web の編集画面で上げる。/plugwiki image は /plugwiki edit と同じ
+                // 画像は Web の編集画面で上げる。/plugwiki image は /plugwiki login と同じ
                 if (args.size > 1) sender.sendMessage(Component.text("ゲームから画像を入れるのはやめました。リンクを開いた編集画面で、画像をドラッグするか貼り付け（Ctrl+V）、または右クリック →「🖼 画像を貼る」でファイルを選んでください", NamedTextColor.YELLOW))
                 return issueEditLink(sender)
             }
 
-            else -> sender.sendMessage(Component.text("使い方: /plugwiki [edit|status|downloads [sync]|reload|remote <status|reload|restart|update|rollback>|revert <プレイヤー>|logout <プレイヤー>]", NamedTextColor.RED))
+            else -> sender.sendMessage(Component.text("使い方: /plugwiki [login|status|downloads [sync]|reload|remote <status|reload|restart|update|rollback>|revert <プレイヤー>|logout <プレイヤー>]", NamedTextColor.RED))
         }
     }
 
@@ -150,7 +150,7 @@ class PlugWikiCommand(private val plugin: PlugWikiPaper) : BasicCommand {
         if (args.size > 1) return emptyList()
         val prefix = args.firstOrNull().orEmpty().lowercase()
         val subs = buildList {
-            if (source.sender.hasPermission(EDIT)) add("edit")
+            if (source.sender.hasPermission(EDIT)) add("login")
             if (source.sender.hasPermission(ADMIN)) addAll(listOf("status", "downloads", "reload", "remote", "revert", "logout"))
         }
         return subs.filter { it.startsWith(prefix) }

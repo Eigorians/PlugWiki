@@ -100,7 +100,7 @@ class ImagePasteTest {
         assertEquals(HttpStatusCode.Forbidden, noLoginRes.status)
         val noLogin = noLoginRes.bodyAsText()
         assertContains(noLogin, "編集するには")
-        assertContains(noLogin, "/wiki edit")
+        assertContains(noLogin, "/wiki login")
         assertFalse(noLogin.contains("editor-text"), "本文の入力欄は出さない")
         val refused = c.submitForm("/edit/テスト", parameters { append("text", "# テスト\n荒らし"); append("base", "new") }).bodyAsText()
         assertContains(refused, "保存するには")

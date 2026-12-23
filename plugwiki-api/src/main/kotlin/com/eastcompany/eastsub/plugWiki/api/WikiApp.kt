@@ -32,7 +32,7 @@ interface WikiApp {
 }
 
 /**
- * 画面を見ている人。Wiki の「編集の許可」（ゲーム内の `/wiki edit` のリンク）を受けたブラウザーだけ。
+ * 画面を見ている人。Wiki の「編集の許可」（ゲーム内の `/wiki login` のリンク）を受けたブラウザーだけ。
  * @property name マイクラの名前
  * @property uuid マイクラの UUID（古い PlugWiki が出したリンクでは null）
  * @property admin リンクを出したときに `plugwiki.admin` を持っていたか（Wiki の設定の管理者も）

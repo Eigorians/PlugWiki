@@ -142,7 +142,7 @@ class RelayWiki(
     fun logoutPlayer(player: String): PlugWikiCore.ImageResult =
         mainCall("/api/logout", kotlinx.serialization.json.buildJsonObject { put("player", kotlinx.serialization.json.JsonPrimitive(player)) })
 
-    /** `/plugwiki edit`：メインの Wiki に、Web で編集する許可のリンクを作ってもらう */
+    /** `/plugwiki login`：メインの Wiki に、Web で編集する許可のリンクを作ってもらう */
     fun issueEditLink(by: String, admin: Boolean = false, uuid: java.util.UUID? = null): PlugWikiCore.ImageResult =
         mainCall("/api/edit-link", kotlinx.serialization.json.buildJsonObject {
             put("by", kotlinx.serialization.json.JsonPrimitive(by))

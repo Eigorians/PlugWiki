@@ -50,7 +50,7 @@ pages-dir: pages
 files-dir: files
 max-image-size-mb: 5
 
-# Web で編集できる許可の日数。ゲーム内で /vwiki edit を実行し、チャットのリンクを開いたブラウザーは、
+# Web で編集できる許可の日数。ゲーム内で /vwiki login を実行し、チャットのリンクを開いたブラウザーは、
 # この日数のあいだ保存がそのまま反映される（編集した人としてマイクラの名前が残る）。
 # 許可は管理者が /plugwiki logout <プレイヤー>（プロキシでは /vwiki logout）でいつでもやめられる
 edit-session-days: 7

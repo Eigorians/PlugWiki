@@ -16,7 +16,7 @@ data class WikiConfig(
     val inboxDir: Path? = null,
     /** 画像 1 枚の上限（MB） */
     val maxFileMb: Int = 5,
-    /** ゲーム内の `/plugwiki edit` のリンクで付ける、Web で編集できる許可の日数 */
+    /** ゲーム内の `/plugwiki login` のリンクで付ける、Web で編集できる許可の日数 */
     val editSessionDays: Int = 7,
     /**
      * いつも管理者として扱うプレイヤー名（大文字・小文字は区別しない）。ふだんは、リンクを出したサーバーの

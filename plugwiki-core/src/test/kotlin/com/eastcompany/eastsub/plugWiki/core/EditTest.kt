@@ -251,7 +251,7 @@ class EditTest {
             repeat(100) { if (main.getPage("R/説明") != null) return@repeat; Thread.sleep(50) }
             assertEquals(Source.RESOURCE, main.meta("R/説明")!!.kind)
 
-            // 中継のサーバーの /plugwiki edit は、メインの Wiki のリンクを出す
+            // 中継のサーバーの /plugwiki login は、メインの Wiki のリンクを出す
             val link = node.issueEditLink("Alex")
             assertTrue(link.ok, link.message)
             val token = link.url!!.substringAfter(EditAccess.TOKEN_PREFIX)

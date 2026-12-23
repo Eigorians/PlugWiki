@@ -44,7 +44,7 @@
 
 どれも 0 で制限しません。超えたアクセスには `429`（1 分ほど待ってね）を返します。
 
-編集画面とプレビューは、ゲーム内の `/wiki edit` のリンクで許可を受けたブラウザーだけが使えます。許可の無い人には、案内だけを出します。
+編集画面とプレビューは、ゲーム内の `/wiki login` のリンクで許可を受けたブラウザーだけが使えます。許可の無い人には、案内だけを出します。
 
 ## マイクラと切り離して動かす
 
@@ -56,7 +56,7 @@ Wiki を Paper の外で、別のプロセス（独立サーバー）として�
    - 設定は、起動した場所の `plugwiki.properties` に書きます。初回起動時に、書ける項目の説明つきの雛形ができます。API キーが空なら、作って書き足します。環境変数でも同じ名前で書けて、両方にあればファイルが勝ちます（`PLUGWIKI_CONFIG` でファイルの場所を変えられます）。
    - ログは画面と、起動した場所の `logs/latest.log` の両方に出ます。日が変わるか 20MB を超えると `logs/2026-12-21-1.log.gz` のように縮めて、30 日分（合わせて 1GB まで）残します。置き場所は `-Dplugwiki.logs=フォルダー` で変えられます。
    - データは、今の `plugins/PlugWiki/` の `pages` と `files` を、`PLUGWIKI_DIR` と `PLUGWIKI_FILES_DIR` で指した場所に移します。
-2. **Paper 側**：PlugWiki の `config.yml` を `mode: relay` にし、`relay-url` に Wiki 本体の URL（例: `http://127.0.0.1:8090`）、`api-key` に Wiki 本体の `PLUGWIKI_API_KEY` を書きます。プラグインからのページと `/wiki edit` のリンクは、Wiki 本体に送られます。
+2. **Paper 側**：PlugWiki の `config.yml` を `mode: relay` にし、`relay-url` に Wiki 本体の URL（例: `http://127.0.0.1:8090`）、`api-key` に Wiki 本体の `PLUGWIKI_API_KEY` を書きます。プラグインからのページと `/wiki login` のリンクは、Wiki 本体に送られます。
 
 Linux では systemd で動かします。OS で上限を確実に付けられ、下の `remote restart` / `update` / `rollback` で止めたときに起動し直してくれます。
 
@@ -271,7 +271,7 @@ wiki.registerApp("minkai", object : WikiApp {
 
 - **URL**：`<Wiki の URL>/app/minkai/` に出ます。Wiki のページに `#app(minkai)` と書くと、そこに埋め込めます（`#app(minkai/下のパス, 高さ)` も）。最後に `, wide` を付けると（`#app(minkai, 820, wide)`）、そのページでは左の記事メニューなどを出さず、画面を横いっぱいに使います。
 - **ポート**：中継モードの Paper でも、Paper の方からメインの Wiki へ WebSocket でつなぐので、ポートを開ける必要はありません。Wiki は今のポート（8080 など）だけで答えます。Paper が止まっているあいだは「サーバーにつながっていません」と出ます。
-- **見ている人**：`request.viewer` / `socket.viewer` に、名前・UUID・管理者か（`plugwiki.admin`。「Web での管理者」）が入ります。ゲームの `/wiki edit` のリンクを開いたブラウザーだけで、それ以外は `null` です。何を見せるか、誰に入力させるかは、プラグインが決めます。
+- **見ている人**：`request.viewer` / `socket.viewer` に、名前・UUID・管理者か（`plugwiki.admin`。「Web での管理者」）が入ります。ゲームの `/wiki login` のリンクを開いたブラウザーだけで、それ以外は `null` です。何を見せるか、誰に入力させるかは、プラグインが決めます。
 - **画面の中の URL は相対パスで書く**（`api/save`、`./style.css`、`new WebSocket("live")`）。最初に開いたとき、Wiki が URL を `/app/minkai/@<印>/` に移し、その印で見ている人を見分けます。`/app/minkai/...` のように `/` で始めると、印が外れて `viewer` が `null` になります。
 - **切り離し**：画面は Wiki から切り離して（sandbox）出します。画面の JavaScript からは Wiki のログインが使えず、Wiki のページを書き換えられません。プレイヤーの名前やチャットの文をそのまま HTML に入れてしまっても、Wiki は乗っ取られません（画面の中は、プラグインが気をつけます）。そのため、画面の中ではクッキーと localStorage が使えません。答えの `Set-Cookie` と `Content-Security-Policy` は Wiki が外します。
 - **大きさと時間**：送られてくる中身は 8 MB、答えは 16 MB まで。答えは 30 秒で打ち切ります。WebSocket は文字だけです。
@@ -309,7 +309,7 @@ api-key: "メインの api-key"
 
 ## ページの編集
 
-Web で編集するには、まずマイクラで `/wiki edit`（プロキシでは `/vwiki edit`）を実行し、チャットに出たリンクを開きます。そのブラウザーでは 7 日間（`edit-session-days` で変えられる）、各ページの「編集」から書いて「保存」すると、すぐにその人の名前でページに反映されます（荒らし対策。編集記録にマイクラの名前が残ります）。
+Web で編集するには、まずマイクラで `/wiki login`（プロキシでは `/vwiki login`）を実行し、チャットに出たリンクを開きます。そのブラウザーでは 7 日間（`edit-session-days` で変えられる）、各ページの「編集」から書いて「保存」すると、すぐにその人の名前でページに反映されます（荒らし対策。編集記録にマイクラの名前が残ります）。
 
 - リンクのトークンは推測できない長さで、10 分以内に 1 回だけ使え、開くとすぐ使い切ってクッキーに置き換えます。トークンの入った URL は履歴に残らないよう、すぐ別の URL に移ります
 - 許可はサーバーを再起動しても続きます（`pages/.plugwiki/sessions.json`。許可の値そのものではなく、ハッシュだけを保存するので、ファイルを見られてもなりすましには使えません）
@@ -422,13 +422,13 @@ Windows の curl は、コマンドラインに直接書いた日本語を Shift
 | `/plugwiki downloads` | `plugwiki.admin` | 配っている zip（サーバーとプラグインごとに、名前・大きさ・SHA-1・更新日時）と、どこから配っているか（GitHub かこの Wiki か）。同じ server-id のサーバーが 2 つあれば知らせる。クリックでダウンロードできる |
 | `/plugwiki downloads sync` | `plugwiki.admin` | GitHub が最新か今すぐ確かめて、古いものを上げ直す（「GitHub から配る」） |
 | `/plugwiki reload` | `plugwiki.admin` | config.yml を読み直して再起動 |
-| `/plugwiki edit`（`/plugwiki image` も同じ） | `plugwiki.edit`（初期値: 全員） | Web で編集できるようにするリンクを出す。開いたブラウザーでは 7 日間、保存がそのまま自分の名前で反映され、画像もコピー＆ペーストで貼れる |
+| `/plugwiki login`（前の名前の `/plugwiki edit` と、`/plugwiki image` も同じ） | `plugwiki.edit`（初期値: 全員） | Web で編集できるようにするリンクを出す。開いたブラウザーでは 7 日間、保存がそのまま自分の名前で反映され、画像もコピー＆ペーストで貼れる |
 | `/plugwiki logout <プレイヤー>` | `plugwiki.admin` | その人の Web で編集する許可を、どのブラウザーの分もすべてやめる |
 | `/plugwiki revert <プレイヤー> [時間] [confirm]` | `plugwiki.admin` | その人が Web で書いた編集（時間を省くと 24 時間以内）をまとめて戻す。`confirm` なしは、戻す・消す・そのままのページの一覧を見せるだけ |
 
 ### Web での管理者
 
-`/plugwiki edit` のリンクを出すとき、その人が `plugwiki.admin` を持っていれば、リンクに「管理者」の印が付きます（チャットの文の頭に【管理者】と出ます）。リンクを開いたブラウザーは、Web でも管理者として扱われます（「編集の許可」の画面に出ます）。
+`/plugwiki login` のリンクを出すとき、その人が `plugwiki.admin` を持っていれば、リンクに「管理者」の印が付きます（チャットの文の頭に【管理者】と出ます）。リンクを開いたブラウザーは、Web でも管理者として扱われます（「編集の許可」の画面に出ます）。
 
 - 独立サーバーの Wiki はゲームの権限を知らないので、中継のサーバーが API キーを付けて「この人は管理者」と伝えます。ゲームの権限は、LuckPerms でも OP でもかまいません。
 - 権限を外した人は、次にリンクを出したときから管理者ではなくなります。今のブラウザーの分は `/plugwiki logout <プレイヤー>` で切れます。
@@ -437,11 +437,11 @@ Windows の curl は、コマンドラインに直接書いた日本語を Shift
 
 荒らしにページを何枚も書き換えられたときは、`/plugwiki revert <プレイヤー>` で何が戻るかを確かめてから、`confirm` を付けて実行します。その人の後に誰も書いていないページは、その人が編集する前の版に戻ります。その人が作ったページは消えます。その人の後に別の人やプラグインが書き換えたページは戻さないので、編集記録から手で戻してください。戻した操作も編集記録に残ります。
 
-Velocity 版では、バックエンドの Paper 版と区別するために `/vwiki`、`/vwiki status`、`/vwiki downloads`、`/vwiki reload`、`/vwiki edit`、`/vwiki revert`、`/vwiki logout` などです（権限は同じ `plugwiki.admin`）。
+Velocity 版では、バックエンドの Paper 版と区別するために `/vwiki`、`/vwiki status`、`/vwiki downloads`、`/vwiki reload`、`/vwiki login`、`/vwiki revert`、`/vwiki logout` などです（権限は同じ `plugwiki.admin`）。
 
 ## 公開するとき
 
 - ポート 8080 を外部に開けるか、nginx や Cloudflare Tunnel を前に置いて HTTPS にしてください
 - 外から見た URL を `public-url` に設定すると、`/plugwiki` や API が返すリンクがその URL になります
-- **家の中から入る人には `local-url`**：家庭用ルーターは、家の中から自分の外向きの URL（`public-url`）に入れないことが多く、サーバー主などがリソースパックを落とせなかったり、Wiki のリンクを開けなかったりします。Paper／Velocity の config.yml に `local-url: "http://192.168.1.10:8080"`（家の中から見た Wiki の住所）を書くと、接続元が家の中（127.x・192.168.x・10.x など）のプレイヤーにだけ、リソースパック（`downloadUrl` にプレイヤーを渡したもの）と `/wiki`・`/wiki edit` のリンクをこちらで渡します。Velocity を通すなら、転送（forwarding）でプレイヤーの住所が Paper に届いている必要があります
+- **家の中から入る人には `local-url`**：家庭用ルーターは、家の中から自分の外向きの URL（`public-url`）に入れないことが多く、サーバー主などがリソースパックを落とせなかったり、Wiki のリンクを開けなかったりします。Paper／Velocity の config.yml に `local-url: "http://192.168.1.10:8080"`（家の中から見た Wiki の住所）を書くと、接続元が家の中（127.x・192.168.x・10.x など）のプレイヤーにだけ、リソースパック（`downloadUrl` にプレイヤーを渡したもの）と `/wiki`・`/wiki login` のリンクをこちらで渡します。Velocity を通すなら、転送（forwarding）でプレイヤーの住所が Paper に届いている必要があります
 - `api-key` は他人に教えないでください

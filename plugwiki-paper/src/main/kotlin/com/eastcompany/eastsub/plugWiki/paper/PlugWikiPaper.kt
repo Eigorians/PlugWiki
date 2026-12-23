@@ -82,7 +82,7 @@ class PlugWikiPaper : JavaPlugin() {
         })
     }
 
-    /** /plugwiki edit：Web で編集する許可のリンク。中継モードは通信するので非同期で */
+    /** /plugwiki login：Web で編集する許可のリンク。中継モードは通信するので非同期で */
     fun issueEditLink(by: String, admin: Boolean, uuid: java.util.UUID, done: (com.eastcompany.eastsub.plugWiki.core.PlugWikiCore.ImageResult) -> Unit) {
         server.scheduler.runTaskAsynchronously(this, Runnable {
             val result = wiki.issueEditLink(by, admin, uuid)

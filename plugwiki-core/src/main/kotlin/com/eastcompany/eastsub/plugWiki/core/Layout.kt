@@ -256,7 +256,7 @@ internal suspend fun ApplicationCall.respondNewPage(wiki: PlugWikiCore, name: St
             ul {
                 li { code { +"/" }; +" で区切ると、その下のページになります（例: "; code { +"ショップ/使い方" }; +"）" }
                 li { +"使えない文字: "; code { +"\\ : * ? \" < > |" }; +"。「_」で始まる名前は特別なページなので作れません" }
-                li { +"保存するには、マイクラで "; code { +"/wiki edit" }; +" を実行して出たリンクを開いておく必要があります" }
+                li { +"保存するには、マイクラで "; code { +"/wiki login" }; +" を実行して出たリンクを開いておく必要があります" }
             }
         }
     }
@@ -455,7 +455,7 @@ private fun FlowContent.emojiList(names: List<String>) {
 private fun editCrumbs(wiki: PlugWikiCore, path: String, label: String) =
     listOf(Crumb(wiki.config.title, "/"), Crumb(path, if (wiki.pageExists(path)) PagePaths.urlPath(path) else null), Crumb(label, null))
 
-/** 編集画面。ゲーム内の `/plugwiki edit` のリンクで許可を受けたブラウザーだけが保存でき、保存するとすぐ反映される */
+/** 編集画面。ゲーム内の `/plugwiki login` のリンクで許可を受けたブラウザーだけが保存でき、保存するとすぐ反映される */
 internal suspend fun ApplicationCall.respondEditor(
     wiki: PlugWikiCore, path: String, text: String? = null, error: String? = null, notice: String? = null,
     loginOnly: Boolean = false,
@@ -478,9 +478,9 @@ internal suspend fun ApplicationCall.respondEditor(
                 div("login-needed") {
                     strong { +(if (loginOnly) "編集するには、マイクラでの確認が要ります。" else "保存するには、マイクラでの確認が要ります。") }
                     +" マイクラで "
-                    code { +"/wiki edit" }
+                    code { +"/wiki login" }
                     +"（プロキシでは "
-                    code { +"/vwiki edit" }
+                    code { +"/vwiki login" }
                     +"）を実行して、チャットに出たリンクをクリックしてください。そのブラウザーで ${wiki.editAccess.sessionLabel}、保存するとすぐ反映されるようになります（荒らし対策。編集した人としてマイクラの名前が残ります）。"
                 }
                 if (loginOnly) {
@@ -568,7 +568,7 @@ internal suspend fun ApplicationCall.respondEditAccess(wiki: PlugWikiCore, sessi
             } else if (error == null) {
                 p {
                     +"このブラウザーには、編集の許可がありません。マイクラで "
-                    code { +"/wiki edit" }
+                    code { +"/wiki login" }
                     +" を実行して、チャットに出たリンクを開いてください。"
                 }
             }
