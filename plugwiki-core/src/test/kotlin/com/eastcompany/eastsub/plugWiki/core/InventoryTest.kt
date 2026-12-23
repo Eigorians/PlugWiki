@@ -111,6 +111,36 @@ class InventoryTest {
         assertContains(out, """<li id="inv2-5" data-n="5" data-inv="inv2">""")
     }
 
+    /** 枠を「番号 + 線のある側」の文字にする。番号を出すマスは * を付ける */
+    private fun frames(body: String) = InventoryGui.frames(InventoryGui.parse("inventory", body).rows).map { row ->
+        row.map { f ->
+            f?.let { it.number + (if (it.top) "t" else "") + (if (it.right) "r" else "") + (if (it.bottom) "b" else "") + (if (it.left) "l" else "") + (if (it.badge) "*" else "") }
+        }
+    }
+
+    @Test
+    fun sameNumbersShareOneFrame() {
+        // 間の空きマスも入る。外の空きマスは入らない
+        assertEquals(listOf("7tbl*", "7tb", "7tb", "7tb", "7trb", null, null, "1trbl*", null), frames("stick#7 | | stick#7 | | stick#7 | | | stick#1")[0])
+        // 番号の無いアイテムや、ほかの番号をまたいではつながらない
+        assertEquals(listOf("1trbl*", null, "1trbl*", "2trbl*", "1trbl*"), frames("stick#1 | stick | stick#1 | stick#2 | stick#1")[0].take(5))
+        assertEquals(listOf("1trbl*", null, null, null, "1trbl*"), frames("stick#1 | | stick | | stick#1")[0].take(5))
+        // 1 段おきの棚は、間の段も入って 1 つの枠になる
+        val shelf = frames("stick#1 | | stick#1\n\nstick#1 | | stick#1")
+        assertEquals(listOf("1tl*", "1t", "1tr"), shelf[0].take(3))
+        assertEquals(listOf("1l", "1", "1r"), shelf[1].take(3))
+        assertEquals(listOf("1bl", "1b", "1rb"), shelf[2].take(3))
+        // 四角くない並びも、番号は 1 つ
+        assertEquals(1, frames(" | stick#1\nstick#1 | stick#1").flatten().count { it?.endsWith("*") == true })
+    }
+
+    @Test
+    fun emptySlotInFrameIsMarked() {
+        val out = html("```inventory\ndiamond#3 | | diamond#3\n```\n\n3. ならび")
+        assertContains(out, """<div class="inv-slot" data-n="3"><i class="inv-frame t b"></i></div>""")
+        assertEquals(1, Regex("inv-badge").findAll(out).count(), "番号は枠に 1 つ")
+    }
+
     @Test
     fun otherCodeBlocksStay() {
         val out = html("```kotlin\nval x = 1\n```\n\n#region(中)\n```inventory\nemerald\n```\n#endregion")

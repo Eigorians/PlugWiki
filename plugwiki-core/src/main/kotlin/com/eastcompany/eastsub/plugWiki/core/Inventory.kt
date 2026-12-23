@@ -23,6 +23,7 @@ import org.commonmark.renderer.html.HtmlNodeRendererContext
  * - 1 行が 1 段、`|` で区切ったものが 1 マス（空のマスは空のまま）
  * - マスは `アイテム*個数#番号「表示名」`。個数・番号・表示名は省ける。アイテムは絵文字の名前（`:` は付けても付けなくてもよい）
  * - 番号はマスの左上に出る。GUI のすぐ下の番号付きリストが、その番号の説明になる（同じ番号を複数のマスに付けてよい）
+ * - 番号のマスは、番号ごとの色の枠で囲む。並んだ同じ番号は 1 つの枠にまとめ、同じ番号にはさまれた空のマスも枠に入れる（[frames]）
  * - 画面の種類ごとの並び:
  *   - チェスト: 9 マス × 1〜6 段 / ホッパー: 5 マス × 1 段 / ディスペンサー・ドロッパー: 3 × 3
  *   - 作業台: 3 × 3 と `-> 完成品`
@@ -53,6 +54,9 @@ internal class InventoryGui(
         BREWING("醸造台", setOf("醸造台", "brewing", "brewing_stand")),
         ANVIL("金床", setOf("金床", "anvil")),
     }
+
+    /** マスを囲む枠。となりも同じ番号なら、その側の線は引かない。[badge] は番号を出すマス（枠ごとに左上の 1 つ） */
+    class Frame(val number: String, val top: Boolean, val right: Boolean, val bottom: Boolean, val left: Boolean, val badge: Boolean)
 
     /** [goto] は押したときに開く画面（GUI のタイトルかページ名） */
     data class Slot(val item: String, val count: String?, val number: String?, val label: String?, val goto: String? = null)
@@ -120,6 +124,51 @@ internal class InventoryGui(
                         textNumber = n?.groupValues?.get(1),
                         cost = labels["cost"]?.ifEmpty { null },
                     )
+                }
+            }
+        }
+
+        /**
+         * マスの並びの番号から、枠を決める。
+         * 同じ段（次に同じ列）で同じ番号にはさまれた空のマスは、その番号の枠に入れる。縦横につながった同じ番号が 1 つの枠になる
+         */
+        fun frames(rows: List<List<Slot?>>): List<List<Frame?>> {
+            val numbers = rows.map { row -> row.map { it?.number }.toTypedArray() }
+            /** [cells]（1 段か 1 列）の、同じ番号にはさまれた空のマスを埋める */
+            fun fill(cells: List<Pair<Int, Int>>) {
+                var from = -1
+                for ((i, c) in cells.withIndex()) {
+                    val n = numbers[c.first][c.second]
+                    if (n != null) {
+                        if (from >= 0 && cells[from].let { numbers[it.first][it.second] } == n) {
+                            for (k in from + 1 until i) numbers[cells[k].first][cells[k].second] = n
+                        }
+                        from = i
+                    } else if (rows[c.first][c.second] != null) {
+                        from = -1 // 番号の無いアイテムをまたいでは、つなげない
+                    }
+                }
+            }
+            val width = rows.maxOfOrNull { it.size } ?: 0
+            rows.forEachIndexed { y, row -> fill(row.indices.map { y to it }) }
+            for (x in 0 until width) fill(rows.indices.filter { x < rows[it].size }.map { it to x })
+
+            fun at(y: Int, x: Int) = numbers.getOrNull(y)?.getOrNull(x)
+            val seen = HashSet<Pair<Int, Int>>()
+            return rows.mapIndexed { y, row ->
+                row.indices.map { x ->
+                    val n = at(y, x) ?: return@map null
+                    // 左上から順に見るので、まだ見ていない枠の最初のマスに番号を出す
+                    val first = (y to x) !in seen
+                    if (first) {
+                        val queue = ArrayDeque(listOf(y to x))
+                        while (queue.isNotEmpty()) {
+                            val c = queue.removeFirst()
+                            if (at(c.first, c.second) != n || !seen.add(c)) continue
+                            queue += listOf(c.first - 1 to c.second, c.first + 1 to c.second, c.first to c.second - 1, c.first to c.second + 1)
+                        }
+                    }
+                    Frame(n, at(y - 1, x) != n, at(y, x + 1) != n, at(y + 1, x) != n, at(y, x - 1) != n, first)
                 }
             }
         }
@@ -287,7 +336,8 @@ internal class InventoryRenderer(
 
     private fun grid(block: InventoryBlock, rows: List<List<InventoryGui.Slot?>>, cols: Int, extra: String = "") {
         out.raw("""<div class="inv-grid $extra" style="--cols:$cols">""")
-        for (row in rows) for (s in row) slot(block, s, big = false)
+        val frames = InventoryGui.frames(rows)
+        rows.forEachIndexed { y, row -> row.forEachIndexed { x, s -> slot(block, s, frame = frames[y][x]) } }
         out.raw("</div>")
     }
 
@@ -306,10 +356,25 @@ internal class InventoryRenderer(
         }
     }
 
-    private fun slot(block: InventoryBlock, s: InventoryGui.Slot?, big: Boolean = false, extra: String = "") {
+    /** 枠の線と、（枠の左上のマスなら）番号 */
+    private fun frame(block: InventoryBlock, f: InventoryGui.Frame) {
+        val sides = listOfNotNull("t".takeIf { f.top }, "r".takeIf { f.right }, "b".takeIf { f.bottom }, "l".takeIf { f.left })
+        out.raw("""<i class="${(listOf("inv-frame") + sides).joinToString(" ")}"></i>""")
+        if (f.badge) out.raw("""<a class="inv-badge" href="#${block.id}-${f.number}">${f.number}</a>""")
+    }
+
+    private fun slot(
+        block: InventoryBlock,
+        s: InventoryGui.Slot?,
+        big: Boolean = false,
+        extra: String = "",
+        frame: InventoryGui.Frame? = s?.number?.let { InventoryGui.Frame(it, top = true, right = true, bottom = true, left = true, badge = true) },
+    ) {
         val cls = listOf("inv-slot", if (big) "big" else "", extra).filter { it.isNotEmpty() }.joinToString(" ")
         if (s == null) {
-            out.raw("""<div class="$cls"></div>""")
+            out.raw("""<div class="$cls"${frame?.let { """ data-n="${it.number}"""" }.orEmpty()}>""")
+            if (frame != null) frame(block, frame)
+            out.raw("</div>")
             return
         }
         val name = s.label ?: s.item
@@ -329,7 +394,7 @@ internal class InventoryRenderer(
             out.raw("""<span class="inv-missing">${esc(s.item.substringAfterLast('.').take(3))}</span>""")
         }
         if (s.count != null && s.count != "1") out.raw("""<span class="inv-count">${s.count}</span>""")
-        if (s.number != null) out.raw("""<a class="inv-badge" href="#${block.id}-${s.number}">${s.number}</a>""")
+        if (frame != null) frame(block, frame)
         if (href != null) out.raw("""<a class="inv-go" href="${esc(href)}" title="${esc(s.goto!!)}">➜</a>""")
         out.raw("</div>")
     }

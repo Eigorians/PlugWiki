@@ -1,4 +1,4 @@
-// PlugWiki の編集画面：プレビュー、右クリックメニュー、画像の一時置き場から貼る、プレビューの画像をドラッグして大きさを変える
+// PlugWiki の編集画面：出来上がりの表示、右クリックメニュー、画像の一時置き場から貼る
 (function () {
   "use strict";
   var ta = document.querySelector(".editor-text");
@@ -10,36 +10,39 @@
     try { ta = window.PlugWikiCM.create(ta, { path: pv.getAttribute("data-path") || "" }); } catch (e) { if (window.console) console.error(e); }
   }
 
-  // ---- プレビューの開け閉め（CodeMirror の編集欄のときだけ。閉じているあいだはプレビューを作らない） ----
-  var PREVIEW_KEY = "plugwiki.showPreview";
+  // ---- 出来上がりを見る（編集欄と入れ替わる。見ているあいだは書けない） ----
   var wrap = pv.parentElement;
   var previewBtn = document.querySelector(".toggle-preview");
-  var previewOn = !ta.isCM || localStorage.getItem(PREVIEW_KEY) === "1";
-  var previewStale = false;
-  function applyPreview() {
-    wrap.classList.toggle("no-preview", !previewOn);
-    if (previewBtn) previewBtn.setAttribute("aria-pressed", previewOn ? "true" : "false");
-    var fb = document.querySelector(".follow-caret");
-    if (fb) fb.hidden = !previewOn;
-  }
-  if (ta.isCM && previewBtn) {
-    previewBtn.hidden = false;
-    previewBtn.addEventListener("click", function () {
-      previewOn = !previewOn;
-      localStorage.setItem(PREVIEW_KEY, previewOn ? "1" : "0");
-      applyPreview();
-      if (previewOn && previewStale) refresh();
-      else if (previewOn) follow(false);
-    });
-  }
-  applyPreview();
+  var previewOn = false, seq = 0, editScroll = 0;
 
-  // ---- プレビュー ----
-  var timer = null, seq = 0;
-  function refresh() {
-    if (!previewOn) { previewStale = true; return; }
-    previewStale = false;
+  function scroller() { return ta.isCM ? ta.view.scrollDOM : ta; }
+
+  // カーソルのある行（0 から）
+  function caretLine() {
+    var v = ta.value, end = ta.selectionStart, n = 0;
+    for (var i = v.indexOf("\n"); i !== -1 && i < end; i = v.indexOf("\n", i + 1)) n++;
+    return n;
+  }
+
+  // 出来上がりのかたまりには、元の本文の行が data-line で付いている。行がその行以前で一番近いもの。部品の中身は数えない
+  function blockFor(line) {
+    var best = null, bestLine = -1;
+    Array.prototype.forEach.call(pv.querySelectorAll("[data-line]"), function (el) {
+      var l = parseInt(el.getAttribute("data-line"), 10);
+      if (l > line || l < bestLine) return;
+      var part = el.parentElement && el.parentElement.closest("[data-part]");
+      if (part && pv.contains(part)) return;
+      best = el; bestLine = l;
+    });
+    // 閉じた折りたたみの中なら、折りたたみの見出しに
+    var d = best && best.parentElement && best.parentElement.closest("details:not([open])");
+    while (d && pv.contains(d)) { best = d; d = d.parentElement && d.parentElement.closest("details:not([open])"); }
+    return best;
+  }
+
+  function showPreview() {
     var my = ++seq;
+    pv.textContent = "（読み込んでいます…）";
     fetch("/api/preview", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -47,139 +50,46 @@
     }).then(function (r) { return r.ok ? r.text() : Promise.reject(r.status); })
       .then(function (html) {
         if (my !== seq) return;
-        var keep = pv.scrollTop;
         pv.innerHTML = html;
-        pv.scrollTop = keep;
-        setupResize();
-        follow(false);
-      }).catch(function () { });
-  }
-  ta.addEventListener("input", function () { clearTimeout(timer); timer = setTimeout(refresh, 400); });
-  refresh();
-
-  // ---- カーソルのある所を、プレビューで追いかけて色を付ける ----
-  // プレビューのかたまりには、元の本文の行（0 から）が data-line で付いている
-  var FOLLOW_KEY = "plugwiki.followCaret";
-  var followOn = localStorage.getItem(FOLLOW_KEY) !== "0";
-  var followBtn = document.querySelector(".follow-caret");
-  var userScrollUntil = 0, lastLine = -1, frame = 0;
-
-  function caretLine() {
-    var v = ta.value, end = ta.selectionStart, n = 0;
-    for (var i = v.indexOf("\n"); i !== -1 && i < end; i = v.indexOf("\n", i + 1)) n++;
-    return n;
+        // 編集していた所を出す
+        var el = blockFor(caretLine());
+        pv.scrollTop = el ? Math.max(0, el.getBoundingClientRect().top - pv.getBoundingClientRect().top - pv.clientHeight / 3) : 0;
+      }).catch(function (e) {
+        if (my !== seq) return;
+        pv.textContent = e === 429 ? "短い時間に何度も開いたので、少し待ってからもう一度押してください。"
+          : "出来上がりを出せませんでした。編集の許可が切れたかもしれません。書いた本文は残っています。";
+      });
   }
 
-  // 行がその行以前で一番近いかたまり。同じ行なら、後に出てくる（内側の）もの。部品の中身は部品の枠ごと
-  function blockFor(line) {
-    var best = null, bestLine = -1;
-    var els = pv.querySelectorAll("[data-line]");
-    for (var i = 0; i < els.length; i++) {
-      var el = els[i];
-      var l = parseInt(el.getAttribute("data-line"), 10);
-      if (l > line || l < bestLine) continue;
-      var part = el.parentElement && el.parentElement.closest("[data-part]");
-      if (part && pv.contains(part)) continue;
-      best = el; bestLine = l;
-    }
-    // 閉じた折りたたみの中なら、折りたたみの見出しに
-    if (best) {
-      var d = best.parentElement && best.parentElement.closest("details:not([open])");
-      while (d && pv.contains(d)) { best = d; d = d.parentElement && d.parentElement.closest("details:not([open])"); }
-    }
-    return best;
+  function setPreview(on) {
+    if (on === previewOn) return;
+    if (on) editScroll = scroller().scrollTop;
+    previewOn = on;
+    wrap.classList.toggle("show-preview", on);
+    previewBtn.setAttribute("aria-pressed", on ? "true" : "false");
+    previewBtn.textContent = on ? "✏ 編集に戻る" : "👁 出来上がりを見る";
+    if (on) { showPreview(); return; }
+    seq++;
+    pv.textContent = "";
+    if (ta.isCM) ta.view.requestMeasure();
+    scroller().scrollTop = editScroll;
+    if (ta.isCM) ta.view.contentDOM.focus({ preventScroll: true }); else ta.focus({ preventScroll: true });
   }
-
-  // カーソルのあるかたまりの左横を照らす印（プレビューを描き直すと消えるので、無ければ作り直す）
-  function placeMark() {
-    var el = followOn ? pv.querySelector(".pv-cursor") : null;
-    var mark = pv.querySelector(".pv-caret");
-    if (!el) { if (mark) mark.remove(); return; }
-    if (!mark) {
-      mark = document.createElement("div");
-      mark.className = "pv-caret";
-      mark.setAttribute("aria-hidden", "true");
-      pv.appendChild(mark);
-    }
-    var pr = pv.getBoundingClientRect(), er = el.getBoundingClientRect();
-    var top = er.top - pr.top - pv.clientTop + pv.scrollTop;
-    var left = er.left - pr.left - pv.clientLeft + pv.scrollLeft;
-    mark.style.top = top + "px";
-    mark.style.height = Math.max(er.height, 16) + "px";
-    mark.style.left = Math.max(2, left - 11) + "px";
+  if (previewBtn) {
+    previewBtn.hidden = false;
+    previewBtn.addEventListener("click", function () { setPreview(!previewOn); });
   }
-
-  function follow(fromCaret) {
-    if (!previewOn) return;
-    var old = pv.querySelector(".pv-cursor");
-    if (!followOn) { if (old) old.classList.remove("pv-cursor"); placeMark(); return; }
-    var line = caretLine();
-    var el = blockFor(line);
-    if (old && old !== el) old.classList.remove("pv-cursor");
-    if (el) el.classList.add("pv-cursor");
-    placeMark();
-    if (!el) return;
-    // 行が変わったとき、または描き直したときだけスクロール。プレビューを自分で動かした直後は追わない
-    if ((fromCaret && line === lastLine) || Date.now() < userScrollUntil) return;
-    lastLine = line;
-    var pr = pv.getBoundingClientRect(), er = el.getBoundingClientRect();
-    var margin = Math.min(60, pr.height / 4);
-    if (er.top < pr.top + margin || er.bottom > pr.bottom - margin) {
-      var target = pv.scrollTop + (er.top - pr.top) - Math.max(margin, (pr.height - Math.min(er.height, pr.height)) / 3);
-      pv.scrollTo({ top: Math.max(0, target), behavior: fromCaret ? "smooth" : "auto" });
-    }
-  }
-
-  function scheduleFollow() {
-    if (frame) return;
-    frame = setTimeout(function () { frame = 0; follow(true); }, 30);
-  }
-
-  if (ta.isCM) ta.addEventListener("caret", function () { if (ta.hasFocus()) scheduleFollow(); });
-  else document.addEventListener("selectionchange", function () { if (document.activeElement === ta) scheduleFollow(); });
-  ["keyup", "click", "focus"].forEach(function (t) { ta.addEventListener(t, scheduleFollow); });
-  window.addEventListener("resize", placeMark);
-  pv.addEventListener("load", placeMark, true); // 画像が読み込まれて、高さが変わったとき
-  pv.addEventListener("toggle", placeMark, true); // 折りたたみを開け閉めしたとき
-  ["wheel", "touchmove", "mousedown", "keydown"].forEach(function (t) {
-    pv.addEventListener(t, function () { userScrollUntil = Date.now() + 3000; }, { passive: true });
+  // 出来上がりの中のリンクは、別のタブで開く（書きかけの本文を失わないように）
+  pv.addEventListener("click", function (e) {
+    var a = e.target.closest && e.target.closest("a[href]");
+    if (a && a.getAttribute("href").charAt(0) !== "#") { a.target = "_blank"; a.rel = "noopener"; }
   });
-
-  function setFollow(on) {
-    followOn = on;
-    localStorage.setItem(FOLLOW_KEY, on ? "1" : "0");
-    if (followBtn) followBtn.setAttribute("aria-pressed", on ? "true" : "false");
-    lastLine = -1;
-    userScrollUntil = 0;
-    follow(false);
-  }
-  if (followBtn) {
-    followBtn.setAttribute("aria-pressed", followOn ? "true" : "false");
-    followBtn.addEventListener("click", function () { setFollow(!followOn); });
-  }
-
-  // ---- 本文の中の画像 ![説明](URL) を探す（コードの中は数えない） ----
-  var IMAGE = /!\[([^\]\n]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g;
-  function images() {
-    var masked = ta.value
-      .replace(/^(```|~~~)[\s\S]*?^\1/gm, function (m) { return m.replace(/[^\n]/g, " "); })
-      .replace(/`[^`\n]*`/g, function (m) { return m.replace(/./g, " "); });
-    var list = [], m;
-    IMAGE.lastIndex = 0;
-    while ((m = IMAGE.exec(masked)) !== null) {
-      if (m[2].indexOf("/mc/") === 0) continue; // 絵文字
-      list.push({ start: m.index, alt: ta.value.substr(m.index + 2, m[1].length) });
-    }
-    return list;
-  }
 
   // 本文を書き換える（Ctrl+Z で戻せるように、できれば入力として入れる）
   function replaceRange(start, end, text) {
     if (ta.isCM) {
       ta.replace(start, end, text);
       ta.focus();
-      clearTimeout(timer);
-      refresh();
       return;
     }
     ta.focus();
@@ -187,65 +97,9 @@
     var ok = false;
     try { ok = document.execCommand("insertText", false, text); } catch (e) { ok = false; }
     if (!ok) ta.setRangeText(text, start, end, "end");
-    clearTimeout(timer);
-    refresh();
   }
 
   function insertAt(pos, text) { replaceRange(pos, pos, text); }
-
-  // ---- プレビューの画像をドラッグして大きさを変える ----
-  var badge = document.createElement("div");
-  badge.className = "resize-badge";
-  document.body.appendChild(badge);
-
-  function setupResize() {
-    var imgs = pv.querySelectorAll("img[data-img]");
-    Array.prototype.forEach.call(imgs, function (img) {
-      img.title = "左右にドラッグして大きさを変える";
-      img.addEventListener("pointerdown", function (ev) {
-        if (ev.button !== 0) return;
-        ev.preventDefault();
-        var startX = ev.clientX, startW = img.getBoundingClientRect().width, w = Math.round(startW), moved = false;
-        img.setPointerCapture(ev.pointerId);
-        img.classList.add("resizing");
-        function move(e) {
-          var dx = e.clientX - startX;
-          if (Math.abs(dx) > 2) moved = true;
-          w = Math.max(16, Math.min(2000, Math.round(startW + dx)));
-          img.style.width = w + "px";
-          img.style.height = "auto";
-          badge.textContent = w + " px";
-          badge.style.left = (e.clientX + 12) + "px";
-          badge.style.top = (e.clientY + 12) + "px";
-          badge.style.display = "block";
-        }
-        function up() {
-          img.removeEventListener("pointermove", move);
-          img.removeEventListener("pointerup", up);
-          img.removeEventListener("pointercancel", up);
-          img.classList.remove("resizing");
-          badge.style.display = "none";
-          if (moved) setSize(parseInt(img.getAttribute("data-img"), 10), img.getAttribute("alt") || "", w);
-        }
-        img.addEventListener("pointermove", move);
-        img.addEventListener("pointerup", up);
-        img.addEventListener("pointercancel", up);
-      });
-    });
-  }
-
-  // n 番目の画像の説明を「説明|幅」にする
-  function setSize(n, alt, width) {
-    var list = images();
-    var target = list[n];
-    // 番号がずれていたら（参照形式の画像など）、説明が同じものを探す
-    if (!target || target.alt.replace(/\s*\|[^|]*$/, "") !== alt) {
-      target = list.filter(function (x) { return x.alt.replace(/\s*\|[^|]*$/, "") === alt; })[0];
-    }
-    if (!target) return;
-    var base = target.alt.replace(/\s*\|[^|]*$/, "");
-    replaceRange(target.start + 2, target.start + 2 + target.alt.length, base + "|" + width);
-  }
 
   // ---- 画像を貼る（右クリック →「🖼 画像を貼る」。パソコンのフォルダーから選ぶ） ----
   var fileInput = document.createElement("input");
@@ -542,6 +396,7 @@
 
   // 選んだ文字に色を付ける。color が null なら、カーソルのある &color(..){..} を外す
   function textColor(color) {
+    if (ta.isCM) { ta.format("color", color, "文字"); return; }
     var v = ta.value, s = ta.selectionStart, e = ta.selectionEnd;
     // カーソル（選んだ範囲）を含む &color(..){..} があれば、それを置き換える
     var ls = v.lastIndexOf("\n", s - 1) + 1, le = v.indexOf("\n", s); if (le < 0) le = v.length;
@@ -635,6 +490,7 @@
 
   // 選んだ文字を mark で囲む。もう囲まれていれば外す（太字 ** と取り消し線 ~~）
   function toggleWrap(mark, sample) {
+    if (ta.isCM) { ta.format({ "**": "strong", "*": "em", "~~": "del" }[mark], undefined, sample); return; }
     var v = ta.value, s = ta.selectionStart, e = ta.selectionEnd, n = mark.length;
     var sel = v.slice(s, e);
     if (!sel) {
@@ -660,6 +516,7 @@
   // 文字の大きさ &size(px){..}。選んだ範囲を含む &size があれば、それを置き換える（px が null なら外す）
   var SIZE_SPAN = /&size\(\d*\)\{([^{}]*)\}/g;
   function textSize(px) {
+    if (ta.isCM) { ta.format("size", px, "文字"); return; }
     var v = ta.value, s = ta.selectionStart, e = ta.selectionEnd;
     var ls = v.lastIndexOf("\n", s - 1) + 1, le = v.indexOf("\n", s); if (le < 0) le = v.length;
     var line = v.slice(ls, le), m, hit = null;
@@ -715,6 +572,7 @@
 
   // リンク。URL なら [文字](URL)、ページなら [[文字>ページ]]（同じ名前なら [[ページ]]）
   function link() {
+    if (ta.isCM) { ta.editLink(); return; }
     var s = ta.selectionStart, e = ta.selectionEnd;
     var sel = ta.value.slice(s, e).trim();
     var isUrl = /^https?:\/\/\S+$/.test(sel);
@@ -765,16 +623,29 @@
     e.preventDefault();
     var hasSel = ta.selectionStart !== ta.selectionEnd;
     menu.textContent = "";
-    // 書式（選んでいなければ、見本の文字を入れて選んだ状態にする）
-    subItem("🎨 色 ▸", function () { palette("文字の色", TEXT_COLORS, textColor, false); });
-    subItem("🔠 サイズ ▸", sizeMenu);
-    item("𝐁 太字", function () { toggleWrap("**", "太字"); });
-    item("S̶ 取り消し線", function () { toggleWrap("~~", "取り消し線"); });
+    // 文字を選んでいるときは、選んだ文字に使うものだけ
+    if (hasSel) {
+      subItem("🎨 色 ▸", function () { palette("文字の色", TEXT_COLORS, textColor, false); });
+      subItem("🔠 サイズ ▸", sizeMenu);
+      item("𝐁 太字", function () { toggleWrap("**", "太字"); });
+      item("𝐼 斜体", function () { toggleWrap("*", "斜体"); });
+      item("S̶ 取り消し線", function () { toggleWrap("~~", "取り消し線"); });
+      if (ta.isCM) item("🧹 書式をリセット", function () { ta.clearFormat(); }, ta.canClearFormat());
+      item("🔗 リンク", link);
+      menu.appendChild(document.createElement("hr"));
+      if (ta.value.slice(ta.selectionStart, ta.selectionEnd).indexOf("\t") >= 0) item("▦ 選んだ範囲を表にする", table);
+      item("▸ 選んだ範囲を折りたたむ", region);
+      menu.appendChild(document.createElement("hr"));
+      item("切り取り", function () { ta.focus(); document.execCommand("cut"); });
+      item("コピー", function () { ta.focus(); document.execCommand("copy"); });
+      showMenuAt(e);
+      return;
+    }
     item("🔗 リンク", link);
     subItem("📑 見出し ▸", headingMenu);
     menu.appendChild(document.createElement("hr"));
     item("🖼 画像を貼る", openPicker);
-    item(ta.value.slice(ta.selectionStart, ta.selectionEnd).indexOf("\t") >= 0 ? "▦ 選んだ範囲を表にする" : "▦ 表", table);
+    item("▦ 表", table);
     subItem("＋ 入れる ▸", insertMenu);
     if (tableRow()) {
       menu.appendChild(document.createElement("hr"));
@@ -784,8 +655,6 @@
     }
     var hr = document.createElement("hr");
     menu.appendChild(hr);
-    item("切り取り", function () { ta.focus(); document.execCommand("cut"); }, hasSel);
-    item("コピー", function () { ta.focus(); document.execCommand("copy"); }, hasSel);
     if (canPaste) {
       item("貼り付け", function () {
         var s = ta.selectionStart, en = ta.selectionEnd;

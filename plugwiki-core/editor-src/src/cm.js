@@ -2,6 +2,7 @@
 // 書くのは今までと同じ Markdown の文字で、見た目だけをプレビューに近づける（記号は薄く残す）。
 //   - 見出しはプレビューと同じ帯や線、太字・斜体・取り消し線・リンクはその見た目
 //   - &color(..){..} は色、&size(n){..} はその大きさ。[[リンク]] はリンクの色
+//   - 色・大きさ・太字・斜体・取り消し線の記号は隠す（計算は inline.js）
 //   - 表は、カーソルが外にあるときだけプレビューと同じ表の絵にする（中に入ると元の文字）
 // create(textarea) は textarea を隠して編集欄を置き、textarea と同じように使える小さな窓口（value / selectionStart / setSelectionRange など）を返す。
 // 中身は毎回 textarea にも写すので、フォームの送信は今までどおり。
@@ -13,6 +14,8 @@ import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { syntaxHighlighting, HighlightStyle, syntaxTree, ensureSyntaxTree, Language, defineLanguageFacet } from "@codemirror/language";
 import { parser as mdParser, GFM } from "@lezer/markdown";
 import { tags as t } from "@lezer/highlight";
+import { COLOR, DIRECTIVE, spanCss, scanSpans, hiddenSpans, keepMarks, copyText, format, clearFormat, raw, COMMENT } from "./inline.js";
+import { findLinks, linkText as linkMarkup, linkHref, isUrl } from "./links.js";
 
 // Markdown（表・取り消し線などの GFM 付き）。@codemirror/lang-markdown は HTML の言語まで入って重いので、Lezer の解析器から直に作る
 const markdownLang = new Language(defineLanguageFacet(), mdParser.configure(GFM), [], "markdown");
@@ -54,46 +57,11 @@ const headingLines = ViewPlugin.fromClass(class {
 }, { decorations: (v) => v.decorations });
 
 // ---- PlugWiki の書き方（&color / &size / [[リンク]] / 表のマスの色 / #part など） ----
-const COLOR = /^(#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?|[a-zA-Z]{1,20})$/;
 const OPEN = /&(color|size)\(([^(){}]*)\)\{/g;
-const WIKI_LINK = /\[\[([^\[\]]+)\]\]/g;
 const CELL_STYLE = /(^|\|)(\s*)((?:(?:BGCOLOR|COLOR)\([^()]*\):\s*)+)/gi;
-const DIRECTIVE = /^\s*#(?:part|region|endregion|include|ref|contents|app)\b.*$/i;
 
 const dim = Decoration.mark({ class: "cm-md-mark" });
-const linkText = Decoration.mark({ class: "cm-md-link" });
 const directive = Decoration.mark({ class: "cm-pw-directive" });
-
-function spanCss(kind, args) {
-  if (kind === "size") {
-    const n = parseInt(args, 10);
-    return n >= 8 && n <= 64 ? "font-size:" + n + "px" : "";
-  }
-  const [c, bg] = args.split(",").map((s) => (s || "").trim());
-  const css = [];
-  if (c && COLOR.test(c)) css.push("color:" + c);
-  if (bg && COLOR.test(bg)) css.push("background-color:" + bg);
-  return css.join(";");
-}
-
-// 1 行の中の &color(..){..} / &size(..){..} を探す（入れ子も）。見つけたら emit(開き, 中身の始め, 閉じ, 種類, 引数)
-function scanSpans(text, emit) {
-  const stack = [];
-  let i = 0;
-  while (i < text.length) {
-    OPEN.lastIndex = i;
-    const m = OPEN.exec(text);
-    const close = text.indexOf("}", i);
-    if (m && (close < 0 || m.index < close)) {
-      stack.push({ start: m.index, inner: m.index + m[0].length, kind: m[1], args: m[2] });
-      i = m.index + m[0].length;
-    } else if (close >= 0) {
-      const o = stack.pop();
-      if (o) emit(o.start, o.inner, close, o.kind, o.args);
-      i = close + 1;
-    } else break;
-  }
-}
 
 const wikiSyntax = ViewPlugin.fromClass(class {
   constructor(view) { this.decorations = this.build(view); }
@@ -114,15 +82,7 @@ const wikiSyntax = ViewPlugin.fromClass(class {
             if (css && close > inner) out.push(Decoration.mark({ attributes: { style: css } }).range(base + inner, base + close));
             out.push(dim.range(base + close, base + close + 1));
           });
-          WIKI_LINK.lastIndex = 0;
           let m;
-          while ((m = WIKI_LINK.exec(text))) {
-            const s = base + m.index, inner = m[1], gt = inner.indexOf(">");
-            const label = gt >= 0 ? inner.slice(0, gt) : inner;
-            out.push(dim.range(s, s + 2));
-            if (label.length) out.push(linkText.range(s + 2, s + 2 + label.length));
-            out.push(dim.range(s + 2 + label.length, s + m[0].length));
-          }
           if (text.indexOf("|") >= 0) {
             CELL_STYLE.lastIndex = 0;
             while ((m = CELL_STYLE.exec(text))) {
@@ -132,6 +92,22 @@ const wikiSyntax = ViewPlugin.fromClass(class {
           }
         }
         pos = line.to + 1;
+      }
+    }
+    return Decoration.set(out, true);
+  }
+}, { decorations: (v) => v.decorations });
+
+// ---- 色・大きさ・太字・斜体・取り消し線の記号を隠す ----
+const hide = Decoration.replace({});
+const hiddenMarks = ViewPlugin.fromClass(class {
+  constructor(view) { this.decorations = this.build(view); }
+  update(u) { if (u.docChanged || u.viewportChanged || syntaxTree(u.startState) !== syntaxTree(u.state)) this.decorations = this.build(u.view); }
+  build(view) {
+    const out = [];
+    for (const { from, to } of view.visibleRanges) {
+      for (const s of hiddenSpans(view.state, from, to)) {
+        out.push(hide.range(s.from, s.innerFrom), hide.range(s.innerTo, s.to));
       }
     }
     return Decoration.set(out, true);
@@ -187,6 +163,25 @@ function showPicMenu(e, items) {
 }
 
 // 画像はいつも画像のまま。横にドラッグすると大きさ（![説明|幅](..)）が変わる。右クリックで説明を変える
+// 絵の読み込みや折りたたみの開け閉めで、あとから高さが変わったら、行の高さを測り直してもらう
+// （測り直さないと、クリックした所とカーソルがずれる）。短いページでは本文全体の高さが変わらず、
+// requestMeasure だけでは測り直さないので、印（mustMeasureContent）も付ける
+function remeasure(view) {
+  view.viewState.mustMeasureContent = view.viewState.mustMeasureContent || true;
+  view.requestMeasure();
+}
+const watching = new WeakMap(); // 絵 → ResizeObserver
+function watchHeight(view, dom) {
+  if (typeof ResizeObserver !== "function") return;
+  const ro = new ResizeObserver(() => remeasure(view));
+  ro.observe(dom);
+  watching.set(dom, ro);
+}
+function unwatchHeight(dom) {
+  const ro = watching.get(dom);
+  if (ro) ro.disconnect();
+}
+
 class ImageWidget extends WidgetType {
   constructor(url, alt, markup) { super(); this.url = url; this.alt = alt; this.markup = markup; }
   eq(o) { return o.markup === this.markup; }
@@ -214,6 +209,7 @@ class ImageWidget extends WidgetType {
     handle.className = "cm-pw-imghandle";
     const label = document.createElement("span");
     label.className = "cm-pw-imgsize";
+    watchHeight(view, wrap);
     wrap.appendChild(img);
     wrap.appendChild(handle);
     wrap.appendChild(label);
@@ -240,7 +236,7 @@ class ImageWidget extends WidgetType {
         const from = view.posAtDOM(wrap);
         if (view.state.doc.sliceString(from, from + self.markup.length) !== self.markup) return;
         const next = self.markup.replace(/^!\[[^\]]*\]/, "![" + base + "|" + w + "]");
-        view.dispatch({ changes: { from, to: from + self.markup.length, insert: next }, userEvent: "input" });
+        view.dispatch({ changes: { from, to: from + self.markup.length, insert: next }, annotations: raw.of(true), userEvent: "input" });
       };
       window.addEventListener("pointermove", move);
       window.addEventListener("pointerup", up);
@@ -252,7 +248,7 @@ class ImageWidget extends WidgetType {
     const rewrite = (next) => {
       const from = view.posAtDOM(wrap);
       if (view.state.doc.sliceString(from, from + self.markup.length) !== self.markup) return;
-      view.dispatch({ changes: { from, to: from + self.markup.length, insert: next }, userEvent: next ? "input" : "delete" });
+      view.dispatch({ changes: { from, to: from + self.markup.length, insert: next }, annotations: raw.of(true), userEvent: next ? "input" : "delete" });
       view.focus();
     };
     const sizePart = m ? self.alt.slice(m[1].length) : ""; // "|200" など（前の空白も含む）
@@ -273,6 +269,7 @@ class ImageWidget extends WidgetType {
     });
     return wrap;
   }
+  destroy(dom) { unwatchHeight(dom); }
   ignoreEvent() { return true; }
 }
 
@@ -335,6 +332,156 @@ const pictures = ViewPlugin.fromClass(class {
   }
 }, { decorations: (v) => v.decorations });
 
+// ---- リンク：文字だけを出し、クリックすると「表示文字」と「リンク先」を直す画面を出す ----
+class LinkWidget extends WidgetType {
+  constructor(link) { super(); this.link = link; }
+  eq(o) { return o.link.markup === this.link.markup; }
+  toDOM(view) {
+    const a = document.createElement("span");
+    a.className = "cm-md-link cm-pw-link";
+    a.innerHTML = inline(this.link.label).replace(/<\/?a>/g, "");
+    a.title = "リンク先：" + this.link.target + "（クリックで直す）";
+    a.addEventListener("click", (e) => {
+      if (e.button !== 0 || !view.state.selection.main.empty) return; // ドラッグで選んだとき
+      const from = view.posAtDOM(a);
+      openLinkBox(view, a.getBoundingClientRect(), { ...this.link, from, to: from + this.link.markup.length });
+    });
+    return a;
+  }
+  ignoreEvent() { return false; }
+}
+
+const linkPictures = ViewPlugin.fromClass(class {
+  constructor(view) { this.decorations = this.build(view); }
+  update(u) { if (u.docChanged || u.viewportChanged || syntaxTree(u.startState) !== syntaxTree(u.state)) this.decorations = this.build(u.view); }
+  build(view) {
+    const out = [], { state } = view;
+    for (const { from, to } of view.visibleRanges) {
+      for (let pos = from; pos <= to;) {
+        const line = state.doc.lineAt(pos);
+        if (!DIRECTIVE.test(line.text) && !COMMENT.test(line.text)) {
+          for (const l of findLinks(line.text)) {
+            if (inCode(state, line.from + l.from)) continue;
+            out.push(Decoration.replace({ widget: new LinkWidget(l) }).range(line.from + l.from, line.from + l.to));
+          }
+        }
+        pos = line.to + 1;
+      }
+    }
+    return Decoration.set(out, true);
+  }
+}, { decorations: (v) => v.decorations });
+
+let closeLinkBox = null;
+let pageNames = null; // リンク先の候補（ページの一覧）
+function loadPageNames() {
+  if (!pageNames) {
+    pageNames = fetch("/api/pages").then((r) => (r.ok ? r.json() : Promise.reject(r.status)));
+    pageNames.catch(() => { pageNames = null; });
+  }
+  return pageNames;
+}
+
+// link: { from, to, label, target, title, markup }。markup が無ければ、from〜to を新しいリンクにする
+function openLinkBox(view, rect, link) {
+  if (closeLinkBox) closeLinkBox();
+  const before = view.state.sliceDoc(link.from, link.to);
+  const box = document.createElement("div");
+  box.className = "link-box";
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-label", "リンク");
+  const field = (name, value, hint) => {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    label.textContent = name;
+    input.type = "text";
+    input.value = value;
+    input.placeholder = hint;
+    input.autocomplete = "off";
+    label.appendChild(input);
+    box.appendChild(label);
+    return input;
+  };
+  const text = field("表示文字", link.label, "空なら、リンク先と同じ");
+  const target = field("リンク先", link.target, "ページの名前か、https:// で始まる URL");
+  const list = document.createElement("datalist");
+  list.id = "link-box-pages";
+  target.setAttribute("list", list.id);
+  const note = document.createElement("div");
+  note.className = "link-box-note";
+  const row = document.createElement("div");
+  row.className = "link-box-buttons";
+  box.append(list, note, row);
+
+  let known = null;
+  const check = () => {
+    const to = target.value.trim();
+    save.disabled = !to;
+    open.disabled = !to;
+    note.textContent = known && to && !isUrl(to) && !/^[/#]/.test(to) && !known.has(to) ? "まだ無いページです" : "";
+  };
+  const close = () => {
+    if (closeLinkBox !== close) return;
+    closeLinkBox = null;
+    document.removeEventListener("mousedown", outside, true);
+    box.remove();
+  };
+  const outside = (e) => { if (!box.contains(e.target)) close(); };
+  const write = (insert) => {
+    close();
+    // 開いているあいだに本文が変わっていたら、何もしない
+    if (view.state.sliceDoc(link.from, link.to) !== before) return;
+    if (insert !== before) view.dispatch({ changes: { from: link.from, to: link.to, insert }, selection: { anchor: link.from + insert.length }, userEvent: "input", annotations: link.markup ? raw.of(true) : [] });
+    view.focus();
+  };
+  const button = (name, fn, cls) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = name;
+    if (cls) b.className = cls;
+    b.addEventListener("click", fn);
+    row.appendChild(b);
+    return b;
+  };
+  const done = () => {
+    if (!target.value.trim()) return;
+    if (link.markup && text.value === link.label && target.value === link.target) { write(before); return; }
+    write(linkMarkup(text.value, target.value, link.title));
+  };
+  const save = button(link.markup ? "保存" : "入れる", done, "primary");
+  const open = button("↗ 開く", () => window.open(linkHref(target.value.trim()), "_blank", "noopener"));
+  if (link.markup) button("リンクを外す", () => write(text.value || link.label));
+  button("やめる", () => { close(); view.focus(); });
+  box.addEventListener("keydown", (e) => {
+    if (e.isComposing) return; // 日本語の変換を決める Enter
+    if (e.key === "Escape") { e.preventDefault(); close(); view.focus(); }
+    else if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); done(); }
+  });
+  target.addEventListener("input", check);
+
+  document.body.appendChild(box);
+  const x = Math.max(8, Math.min(rect.left, window.innerWidth - box.offsetWidth - 8));
+  const under = rect.bottom + 6;
+  box.style.left = x + "px";
+  box.style.top = (under + box.offsetHeight + 8 <= window.innerHeight ? under : Math.max(8, rect.top - box.offsetHeight - 6)) + "px";
+  document.addEventListener("mousedown", outside, true);
+  closeLinkBox = close;
+  check();
+  const first = link.markup || !link.label ? text : target;
+  first.focus();
+  first.select();
+  loadPageNames().then((pages) => {
+    known = new Set(pages.map((p) => p.path));
+    pages.forEach((p) => {
+      const o = document.createElement("option");
+      o.value = p.path;
+      if (p.title !== p.path) o.label = p.title;
+      list.appendChild(o);
+    });
+    check();
+  }, () => {});
+}
+
 // ---- 部品・インベントリ・ページ一覧：カーソルが外にあるときは、サーバーで描いた絵にする ----
 // 同じ文字は一度だけ描いてもらう（/api/preview。1 分に頼める数に限りがあるので覚えておく）
 const rendered = new Map();
@@ -364,8 +511,9 @@ class ServerWidget extends WidgetType {
     box.className = "cm-pw-block wiki-body" + (this.below ? " cm-pw-below" : "");
     if (!this.below) box.title = "クリックすると、元の文字を直せます";
     box.textContent = "（" + this.kind + "を描いています…）";
+    watchHeight(view, box);
     serverHtml(this.text).then(
-      (html) => { box.innerHTML = html; view.requestMeasure(); },
+      (html) => { box.innerHTML = html; },
       () => { box.textContent = this.text; box.classList.add("cm-pw-failed"); },
     );
     if (!this.below) {
@@ -376,6 +524,7 @@ class ServerWidget extends WidgetType {
     }
     return box;
   }
+  destroy(dom) { unwatchHeight(dom); }
   get estimatedHeight() { return 120; }
   ignoreEvent() { return true; }
 }
@@ -393,7 +542,7 @@ function deletePartLine(view, backward) {
   // 行と、その前（無ければ後ろ）の改行を消す
   const from = line.from > 0 ? line.from - 1 : line.from;
   const to = line.from > 0 ? line.to : Math.min(line.to + 1, state.doc.length);
-  view.dispatch({ changes: { from, to }, selection: { anchor: from }, userEvent: "delete", scrollIntoView: true });
+  view.dispatch({ changes: { from, to }, selection: { anchor: from }, annotations: raw.of(true), userEvent: "delete", scrollIntoView: true });
   return true;
 }
 const partKeys = Prec.high(keymap.of([
@@ -504,6 +653,7 @@ function hideTableMenu() { if (tableMenu) tableMenu.style.display = "none"; }
 
 class TableWidget extends WidgetType {
   constructor(text) { super(); this.text = text; }
+  destroy(dom) { unwatchHeight(dom); }
   eq(other) { return other.text === this.text; }
 
   toDOM(view) {
@@ -537,6 +687,7 @@ class TableWidget extends WidgetType {
       else { let tb = table.tBodies[0]; if (!tb) { tb = document.createElement("tbody"); table.appendChild(tb); } tb.appendChild(tr); }
     });
     box.appendChild(table);
+    watchHeight(view, box);
 
     const self = this;
     const start = () => view.posAtDOM(box);
@@ -548,11 +699,11 @@ class TableWidget extends WidgetType {
       if (!nt) {
         // 表をまるごと消す（後ろの改行も）
         const end = Math.min(from + self.text.length + 1, view.state.doc.length);
-        view.dispatch({ changes: { from, to: end }, userEvent: "delete" });
+        view.dispatch({ changes: { from, to: end }, annotations: raw.of(true), userEvent: "delete" });
         view.focus();
         return;
       }
-      if (text !== self.text) view.dispatch({ changes: { from, to: from + self.text.length, insert: text }, userEvent: "input" });
+      if (text !== self.text) view.dispatch({ changes: { from, to: from + self.text.length, insert: text }, annotations: raw.of(true), userEvent: "input" });
       else if (focus) focusCell(focus.r, focus.c);
     };
     const model = () => parseTable(self.text);
@@ -835,8 +986,14 @@ export function create(textarea, opts) {
         wikiSyntax,
         tables,
         pictures,
+        hiddenMarks,
+        linkPictures,
+        EditorView.atomicRanges.of((v) => (v.plugin(linkPictures) ? v.plugin(linkPictures).decorations : Decoration.none)),
+        keepMarks,
+        EditorView.clipboardOutputFilter.of(copyText),
         // 絵になっている画像・絵文字はひとかたまり（カーソルは飛び越え、Backspace / Delete でまるごと消える）
         EditorView.atomicRanges.of((v) => (v.plugin(pictures) ? v.plugin(pictures).decorations : Decoration.none)),
+        EditorView.atomicRanges.of((v) => (v.plugin(hiddenMarks) ? v.plugin(hiddenMarks).decorations : Decoration.none)),
         partKeys,
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ spellcheck: "false", "aria-label": "本文" }),
@@ -873,9 +1030,29 @@ export function create(textarea, opts) {
       view.dispatch({
         changes: { from: start, to: end, insert: text },
         selection: { anchor: start + text.length },
-        userEvent: "input",
+        annotations: raw.of(true), userEvent: "input",
         scrollIntoView: true,
       });
+    },
+    // 書式を付ける・変える・外す（kind: color / size / strong / em / del）。外すものが無ければ何もしない
+    format(kind, value, sample) {
+      const spec = format(view.state, kind, value, sample);
+      if (spec) view.dispatch({ ...spec, annotations: raw.of(true), userEvent: "input", scrollIntoView: true });
+      view.focus();
+    },
+    // 選んだ範囲に、外せる書式があるか
+    canClearFormat() { return clearFormat(view.state) !== null; },
+    clearFormat() {
+      const spec = clearFormat(view.state);
+      if (spec) view.dispatch({ ...spec, annotations: raw.of(true), userEvent: "input", scrollIntoView: true });
+      view.focus();
+    },
+    // 選んだ文字（無ければカーソルの所）をリンクにする画面を出す
+    editLink() {
+      const { from, to } = view.state.selection.main;
+      const sel = copyText(view.state.sliceDoc(from, to), view.state).replace(/\n/g, " ").trim();
+      const at = view.coordsAtPos(from) || view.dom.getBoundingClientRect();
+      openLinkBox(view, at, { from, to, label: isUrl(sel) ? "" : sel, target: isUrl(sel) ? sel : "", title: "" });
     },
     setRangeText(text, start, end) { this.replace(start, end, text); },
     focus() { view.focus(); },

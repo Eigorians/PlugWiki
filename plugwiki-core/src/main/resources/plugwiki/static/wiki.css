@@ -367,22 +367,17 @@ a.ai-button::before { content: "🤖 "; }
 .editor-toolbar button { background: #fff; border: 1px solid var(--line); border-radius: 4px; padding: 6px 14px; cursor: pointer; font-size: 14px; }
 .editor-toolbar button:hover { border-color: var(--accent); }
 .editor-toolbar .note { font-size: 12px; color: #777; }
-.editor-toolbar .follow-caret[aria-pressed="false"] { color: #999; text-decoration: line-through; }
-/* カーソルのある行の左横を照らす（本文には色を付けない） */
-.editor-preview .pv-caret { position: absolute; width: 4px; border-radius: 2px; background: #ffb300; box-shadow: 0 0 6px 2px rgba(255, 179, 0, 0.55); pointer-events: none; transition: top 0.12s ease, height 0.12s ease; z-index: 1; }
-.editor-wrap { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.editor-wrap .editor-text { height: 70vh; resize: vertical; }
-/* プレビューを閉じたときは、編集欄だけを広く */
-.editor-wrap.no-preview { grid-template-columns: 1fr; }
-.editor-wrap.no-preview .editor-preview { display: none; }
-.editor-wrap.no-preview .editor-cm .cm-editor { height: 78vh; }
-.editor-toolbar .toggle-preview[aria-pressed="false"] { color: #777; }
+.editor-wrap .editor-text { height: 78vh; resize: vertical; }
+.editor-wrap.show-preview .editor-text, .editor-wrap.show-preview .editor-cm { display: none; }
 .editor-toolbar .toggle-preview[aria-pressed="true"] { border-color: var(--accent); }
 
 /* ---- 編集欄（CodeMirror）。見た目をプレビューに寄せる。Markdown の記号は薄く残す ---- */
 .editor-cm { min-width: 0; }
-.editor-cm .cm-editor { height: 70vh; border: 1px solid #ccc; background: #fff; font-size: 15px; }
+.editor-cm .cm-editor { height: 78vh; border: 1px solid #ccc; background: #fff; font-size: 15px; }
 .editor-cm .cm-editor.cm-focused { outline: 2px solid rgba(255, 153, 0, 0.35); outline-offset: -1px; }
+/* 選んだ範囲の色は、文字の上に薄く重ねる（下に描くと、見出しの帯などの背景に隠れて見えない） */
+.editor-cm .cm-selectionLayer { z-index: 1 !important; pointer-events: none; }
+.editor-cm .cm-editor .cm-selectionLayer .cm-selectionBackground { background: rgba(70, 140, 255, 0.35) !important; }
 .editor-cm .cm-scroller { font-family: inherit; line-height: 1.7; }
 .editor-cm .cm-content { padding: 8px 4px; }
 .editor-cm .cm-line { padding: 0 12px; }
@@ -398,14 +393,16 @@ a.ai-button::before { content: "🤖 "; }
 /* 見出し（プレビューの h1〜h4 と同じ） */
 .editor-cm .cm-h { font-weight: 700; }
 .editor-cm .cm-h1 { font-size: 24px; }
-.editor-cm .cm-h2 { background: var(--dark); border-left: 2px solid var(--accent); color: #fff; font-size: 20px; padding: 4px 8px; margin: 6px 0; }
+/* 行と、行の間に置く絵には、上下の margin を付けない。CodeMirror は margin を高さに数えないので、クリックした所とカーソルがずれる。
+   見出しの帯の上下のすき間（6px）は、padding と背景の位置で作る */
+.editor-cm .cm-h2 { background: linear-gradient(var(--accent), var(--accent)) 0 6px / 2px calc(100% - 12px) no-repeat, linear-gradient(var(--dark), var(--dark)) 0 6px / 100% calc(100% - 12px) no-repeat; color: #fff; font-size: 20px; padding: 10px 8px 10px 10px; }
 .editor-cm .cm-h2 .cm-md-mark { color: #8c8c8c; }
 .editor-cm .cm-h2 .cm-md-link { color: #fff; }
-.editor-cm .cm-h3 { border-bottom: 1px solid var(--line); border-left: 2px solid var(--accent); color: var(--dark); font-size: 20px; padding: 2px 8px; margin: 6px 0; }
+.editor-cm .cm-h3 { background: linear-gradient(var(--accent), var(--accent)) 0 6px / 2px calc(100% - 12px) no-repeat, linear-gradient(var(--line), var(--line)) 0 calc(100% - 6px) / 100% 1px no-repeat; color: var(--dark); font-size: 20px; padding: 8px 8px 9px 10px; }
 .editor-cm .cm-h4 { border-bottom: 1px dotted var(--line); color: var(--dark); font-size: 16px; }
 /* 表はいつも表のまま。マスをクリックして書き換え、右クリックで行と列を足す・消す */
-.editor-cm .cm-pw-table { padding: 0 12px; }
-.editor-cm .cm-pw-table table { margin: 4px 0 8px; }
+.editor-cm .cm-pw-table { padding: 4px 12px 8px; }
+.editor-cm .cm-pw-table table { margin: 0; }
 .editor-cm .cm-pw-table th, .editor-cm .cm-pw-table td { cursor: text; min-width: 2em; }
 .editor-cm .cm-pw-table th:hover, .editor-cm .cm-pw-table td:hover { box-shadow: inset 0 0 0 1px rgba(255, 153, 0, 0.6); }
 .editor-cm .cm-pw-table .cm-pw-editing { outline: 2px solid var(--accent); outline-offset: -2px; font-family: Consolas, "Courier New", monospace; font-size: 13px; white-space: pre-wrap; }
@@ -421,20 +418,17 @@ a.ai-button::before { content: "🤖 "; }
 .editor-cm .cm-pw-emoji:hover { outline: 2px dashed rgba(255, 153, 0, 0.6); }
 .editor-cm .cm-pw-emoji { height: 1.2em; vertical-align: -0.2em; cursor: text; }
 .editor-cm .cm-pw-block { padding: 2px 12px; cursor: text; color: #999; }
-.editor-cm .cm-pw-block > * { color: var(--text); }
+.editor-cm .cm-pw-block > *:not(h2) { color: var(--text); }
 .editor-cm .cm-pw-block:hover { outline: 2px dashed rgba(255, 153, 0, 0.5); outline-offset: -2px; }
 /* 部品・ページ一覧は、#part の行の下にいつも出す（クリックしても切り替わらない。直すのは上の行の文字） */
-.editor-cm .cm-pw-block.cm-pw-below { cursor: default; border-left: 3px solid #d8cbe8; margin: 2px 12px 6px; padding: 2px 10px; background: #fbf9fd; }
+.editor-cm .cm-pw-block.cm-pw-below { cursor: default; border-left: 3px solid #d8cbe8; margin: 0 12px; padding: 4px 10px; background: #fbf9fd; }
 .editor-cm .cm-pw-block.cm-pw-below:hover { outline: none; }
 .editor-cm .cm-pw-block.cm-pw-failed { font-family: Consolas, "Courier New", monospace; font-size: 13px; color: #7b5ea7; white-space: pre-wrap; }
-.editor-preview { position: relative; border: 1px dashed var(--line); padding: 8px 16px; height: 70vh; overflow: auto; background: #fff; }
-.editor-preview img[data-img] { cursor: ew-resize; touch-action: none; }
-.editor-preview img[data-img]:hover, .editor-preview img.resizing { outline: 2px solid var(--accent); }
+.editor-preview { position: relative; border: 1px dashed var(--line); padding: 8px 16px; height: 78vh; overflow: auto; background: #fff; display: none; }
+.editor-wrap.show-preview .editor-preview { display: block; }
 @media (max-width: 900px) {
-  .editor-wrap { grid-template-columns: 1fr; }
-  .editor-wrap .editor-text, .editor-preview, .editor-cm .cm-editor { height: 45vh; }
+  .editor-wrap .editor-text, .editor-preview, .editor-cm .cm-editor { height: 65vh; }
 }
-.resize-badge { position: fixed; display: none; z-index: 1000; background: #222; color: #fff; font-size: 12px; padding: 2px 8px; border-radius: 3px; pointer-events: none; }
 .ctx-menu { position: fixed; display: none; z-index: 1000; min-width: 180px; background: #fff; border: 1px solid #ccc; box-shadow: 0 4px 12px rgba(0,0,0,.2); padding: 4px 0; border-radius: 4px; }
 .ctx-menu button { display: block; width: 100%; text-align: left; background: none; border: none; padding: 6px 16px; font-size: 14px; cursor: pointer; }
 .ctx-menu button:hover:not(:disabled) { background: #f0f0f0; }
@@ -443,6 +437,17 @@ a.ai-button::before { content: "🤖 "; }
 .editor-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 1100; background: #333; color: #fff; padding: 8px 16px; border-radius: 6px; font-size: 14px; box-shadow: 0 4px 12px rgba(0,0,0,.25); max-width: 90vw; }
 .editor-toast.bad { background: #b3261e; }
 .editor-toolbar .paste-on { color: #2e7d32; }
+.link-box { position: fixed; z-index: 1000; width: 340px; max-width: calc(100vw - 16px); box-sizing: border-box; background: #fff; border: 1px solid #ccc; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,.2); padding: 12px; font-size: 13px; }
+.link-box label { display: block; margin-bottom: 8px; color: #666; }
+.link-box input { display: block; width: 100%; box-sizing: border-box; margin-top: 2px; padding: 6px 8px; border: 1px solid #ccc; border-radius: 4px; font: inherit; font-size: 14px; color: var(--text); }
+.link-box input:focus { outline: 2px solid rgba(255, 153, 0, 0.35); border-color: var(--accent); }
+.link-box-note { min-height: 1.4em; color: #b3261e; font-size: 12px; }
+.link-box-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.link-box-buttons button { background: #fff; border: 1px solid var(--line); border-radius: 4px; padding: 5px 12px; font-size: 13px; cursor: pointer; }
+.link-box-buttons button:hover:not(:disabled) { border-color: var(--accent); }
+.link-box-buttons button:disabled { opacity: .5; cursor: default; }
+.link-box-buttons .primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+.editor-cm .cm-pw-link { cursor: pointer; }
 .ctx-menu .ctx-title { padding: 4px 16px; font-size: 12px; color: #888; }
 .ctx-menu .ctx-swatch { display: inline-block; width: 14px; height: 14px; border: 1px solid #ccc; border-radius: 3px; margin-right: 8px; vertical-align: -2px; }
 #part-picker { width: min(640px, 94vw); max-height: 84vh; border: 1px solid #ccc; border-radius: 6px; padding: 12px 16px; }
@@ -480,18 +485,35 @@ a.ai-button::before { content: "🤖 "; }
 .inv-slot.big{width:52px;height:52px}
 .inv-slot.big img{left:6px;top:6px;width:36px;height:36px}
 .inv-missing{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:bold 10px monospace;color:#333}
-.inv-count{position:absolute;right:1px;bottom:-2px;font:bold 15px/1 "MS Gothic",monospace;color:#fff;text-shadow:2px 2px 0 #3f3f3f;pointer-events:none}
+.inv-count{position:absolute;right:1px;bottom:-2px;font:bold 15px/1 "MS Gothic",monospace;color:#fff;text-shadow:2px 2px 0 #3f3f3f;pointer-events:none;z-index:2}
+/* 番号の色（1 の位で 10 色を繰り返す）。マスの枠・番号と、下の説明の番号で同じ色になる */
+.inv,.inv-desc{--n:#555b66}
+.inv [data-n$="1"],.inv-desc>li[data-n$="1"]{--n:#c2570c}
+.inv [data-n$="2"],.inv-desc>li[data-n$="2"]{--n:#16803c}
+.inv [data-n$="3"],.inv-desc>li[data-n$="3"]{--n:#946c00}
+.inv [data-n$="4"],.inv-desc>li[data-n$="4"]{--n:#b01fb0}
+.inv [data-n$="5"],.inv-desc>li[data-n$="5"]{--n:#555b66}
+.inv [data-n$="6"],.inv-desc>li[data-n$="6"]{--n:#cf2222}
+.inv [data-n$="7"],.inv-desc>li[data-n$="7"]{--n:#2459d6}
+.inv [data-n$="8"],.inv-desc>li[data-n$="8"]{--n:#7a35c9}
+.inv [data-n$="9"],.inv-desc>li[data-n$="9"]{--n:#0b7d7a}
+.inv [data-n$="0"],.inv-desc>li[data-n$="0"]{--n:#1f1f1f}
+/* 番号のマスの枠。となりも同じ番号の側は線を引かず、1 つの枠に見せる */
+.inv-frame{position:absolute;inset:-2px;box-sizing:border-box;border:0 solid var(--n);pointer-events:none;z-index:1}
+.inv-frame.t{border-top-width:3px}.inv-frame.r{border-right-width:3px}.inv-frame.b{border-bottom-width:3px}.inv-frame.l{border-left-width:3px}
+.inv-frame.t.l{border-top-left-radius:5px}.inv-frame.t.r{border-top-right-radius:5px}
+.inv-frame.b.l{border-bottom-left-radius:5px}.inv-frame.b.r{border-bottom-right-radius:5px}
 .inv-badge{position:absolute;left:-6px;top:-7px;min-width:17px;height:17px;padding:0 3px;box-sizing:border-box;border-radius:9px;
-  background:#e8a33c;color:#fff !important;font:bold 11px/17px system-ui,sans-serif;text-align:center;text-decoration:none !important;
+  background:var(--n);color:#fff !important;font:bold 11px/17px system-ui,sans-serif;text-align:center;text-decoration:none !important;
   border:1.5px solid #fff;box-shadow:0 1px 2px #0006;z-index:2}
-.inv-badge:hover{background:#d2801a}
-.inv-slot.hl{background:#fff6;outline:3px solid #e8a33c;outline-offset:-3px;z-index:1}
+.inv-badge:hover{filter:brightness(1.25)}
+.inv-slot.hl{background:color-mix(in srgb,var(--n) 35%,#fff)}
 .inv-craft{display:flex;align-items:center;gap:14px}
 .inv-arrow{font-size:30px;color:#8b8b8b}
 .inv-desc{margin:4px 0 16px;padding-left:0;list-style:none}
 .inv-desc>li{position:relative;padding:6px 10px 6px 34px;border-radius:6px;margin:2px 0}
 .inv-desc>li::before{content:attr(data-n);position:absolute;left:6px;top:9px;min-width:20px;height:20px;padding:0 4px;box-sizing:border-box;
-  border-radius:10px;background:#e8a33c;color:#fff;font:bold 12px/20px system-ui,sans-serif;text-align:center}
+  border-radius:10px;background:var(--n);color:#fff;font:bold 12px/20px system-ui,sans-serif;text-align:center}
 .inv-desc>li:hover,.inv-desc>li.flash{background:#fff4df}
 #inv-tip{position:fixed;pointer-events:none;display:none;background:#100010f0;color:#fff;padding:4px 8px;font:14px "MS Gothic",monospace;
   border:2px solid #2d0a63;border-radius:3px;z-index:100;white-space:nowrap}
@@ -516,7 +538,8 @@ a.ai-button::before { content: "🤖 "; }
 .inv-text{display:block;overflow:hidden;text-overflow:clip}
 .inv-cost{align-self:flex-end;color:#80ff20;font:bold 14px "MS Gothic",monospace;text-shadow:2px 2px 0 #203f08}
 .inv-name .inv-badge{left:-9px;top:-10px}
-.inv-name.hl{outline:3px solid #e8a33c;outline-offset:1px}
+.inv-name[data-n]{border-color:var(--n)}
+.inv-name.hl{outline:3px solid var(--n);outline-offset:1px}
 /* 開く画面のあるマス */
 .inv-slot.go{cursor:pointer}
 .inv-go{position:absolute;right:-6px;top:-7px;width:16px;height:16px;border-radius:8px;background:#3c8ce8;color:#fff !important;

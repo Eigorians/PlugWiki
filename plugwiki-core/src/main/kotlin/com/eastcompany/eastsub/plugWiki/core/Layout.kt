@@ -497,15 +497,10 @@ internal suspend fun ApplicationCall.respondEditor(
                 hiddenInput(name = "base") { value = current?.let(PageMetaStore::hash) ?: "new" }
                 div("editor-toolbar") {
                     button(type = ButtonType.button, classes = "toggle-preview") {
-                        title = "出来上がりの見た目を右に出します（編集欄だけでも、ほぼ同じ見た目で書けます）"
+                        title = "保存する前に、出来上がりのページを見ます（もう一度押すと、編集に戻ります）"
                         attributes["aria-pressed"] = "false"
                         attributes["hidden"] = "hidden"
-                        +"👁 プレビュー"
-                    }
-                    button(type = ButtonType.button, classes = "follow-caret") {
-                        title = "左でカーソルのある所を、右のプレビューで追いかけて色を付けます"
-                        attributes["aria-pressed"] = "true"
-                        +"📍 カーソルを追う"
+                        +"👁 出来上がりを見る"
                     }
                     if (session != null) {
                         span("note paste-on") {
